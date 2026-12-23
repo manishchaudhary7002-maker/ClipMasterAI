@@ -89,6 +89,9 @@ fun ClipMasterScreen(context: Context) {
     var modelReady by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableIntStateOf(0) }
     var transcript by remember { mutableStateOf("") }
+    var creatorHook by remember { mutableStateOf("") }
+    var creatorTitle by remember { mutableStateOf("") }
+    var creatorTags by remember { mutableStateOf("") }
 
     val scope = rememberCoroutineScope()
 
@@ -306,6 +309,72 @@ fun ClipMasterScreen(context: Context) {
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("✨ Auto Shorts Setup — 30s") }
+
+                        Button(
+                            enabled = videoUri != null && modelReady && !busy && durationMs > 0,
+                            onClick = {
+                                busy = true
+                                message = "AI पूरी वीडियो के बोल और moments जाँच रहा है…"
+                                val audioFile = File(context.cacheDir, "clipmaster_full_analysis.pcm")
+                                scope.launch {
+                                    try {
+                                        val modelPath = SpeechModelManager.modelPath(context, selectedLanguage)
+                                        val result = withContext(Dispatchers.IO) {
+                                            AudioExtractor.extractClipAudio(
+                                                context, videoUri!!, 0L, durationMs, audioFile
+                                            )
+                                            val recognizer = SpeechRecognizerHelper(context)
+                                            try {
+                                                recognizer.loadModel(modelPath)
+                                                recognizer.recognize(audioFile)
+                                            } finally {
+                                                recognizer.close()
+                                            }
+                                        }
+                                        val moment = findBestSpeechMoment(result, durationMs / 1000L)
+                                        if (moment == null) {
+                                            message = "इस वीडियो में साफ़ speech moments नहीं मिले। वीडियो या भाषा मॉडल जाँचें।"
+                                        } else {
+                                            startText = moment.first.toString()
+                                            endText = moment.second.toString()
+                                            outputRatio = "9:16"
+                                            selectedSpeed = 1f
+                                            val pack = makeCreatorPack(result, moment.first, moment.second)
+                                            creatorHook = pack.first
+                                            creatorTitle = pack.second
+                                            creatorTags = pack.third
+                                            transcript = pack.fourth
+                                            message = "AI ने संभावित अच्छा 30 सेकंड का बोलने वाला हिस्सा चुना। एक बार preview करके देखें।"
+                                        }
+                                    } catch (e: Exception) {
+                                        message = "AI analysis नहीं हो पाया: ${e.message}"
+                                    } finally {
+                                        audioFile.delete()
+                                        busy = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("🤖 AI Find Best Moment + Creator Pack") }
+                        Text(
+                            "पूरी वीडियो के speech timestamps से संभावित highlight चुनेगा। यह अभी बोलने वाले हिस्सों का विश्लेषण है, visual scene या viral होने की गारंटी नहीं।",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (creatorHook.isNotBlank()) {
+                            HorizontalDivider()
+                            Text("AI Hook: $creatorHook", style = MaterialTheme.typography.titleMedium)
+                            Text("Title: $creatorTitle")
+                            Text("Hashtags: $creatorTags")
+                            OutlinedButton(
+                                onClick = {
+                                    val all = "Hook: $creatorHook\\nTitle: $creatorTitle\\nTags: $creatorTags"
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("Creator Pack", all))
+                                    message = "Hook, title और hashtags कॉपी हो गए।"
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Creator Pack Copy करें") }
+                        }
                         Text("Quick clip presets", style = MaterialTheme.typography.labelLarge)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -637,6 +706,80 @@ val result = withContext(Dispatchers.IO) {
         }
     }
 }
+
+
+private fun findBestSpeechMoment(json: String, durationSeconds: Long): Pair<Long, Long>? {
+    val words = try {
+        JSONObject(json).optJSONArray("result") ?: return null
+    } catch (_: Exception) { return null }
+    if (words.length() == 0) return null
+    val items = mutableListOf<Triple<Double, Double, String>>()
+    for (i in 0 until words.length()) {
+        val item = words.optJSONObject(i) ?: continue
+        val start = item.optDouble("start", -1.0)
+        val end = item.optDouble("end", -1.0)
+        val word = item.optString("word", "").lowercase()
+        if (start >= 0 && end > start && word.isNotBlank()) items.add(Triple(start, end, word))
+    }
+    if (items.isEmpty()) return null
+    val length = minOf(30L, durationSeconds.coerceAtLeast(1L))
+    val step = 5L
+    val exciting = listOf(
+        "लेकिन", "क्योंकि", "देखो", "सुनो", "अचानक", "सच", "कमाल", "गलती",
+        "रहस्य", "खास", "मजेदार", "सोचो", "मिला", "जीत", "हार", "बड़ा",
+        "but", "because", "wait", "secret", "amazing", "crazy", "mistake",
+        "truth", "important", "wow", "finally", "never", "best", "why", "how"
+    )
+    var bestStart = 0L
+    var bestScore = Double.NEGATIVE_INFINITY
+    var start = 0L
+    while (start + length <= durationSeconds || (durationSeconds <= length && start == 0L)) {
+        val end = minOf(durationSeconds, start + length)
+        val inWindow = items.filter { it.first >= start && it.first < end }
+        val keywordHits = inWindow.count { w -> exciting.any { key -> w.third.contains(key) } }
+        val duration = (end - start).coerceAtLeast(1L).toDouble()
+        val speechRate = inWindow.size / duration
+        val score = inWindow.size + keywordHits * 2.5 + speechRate * 5.0
+        if (inWindow.size >= 5 && score > bestScore) {
+            bestScore = score
+            bestStart = start
+        }
+        if (durationSeconds <= length) break
+        start += step
+    }
+    if (bestScore == Double.NEGATIVE_INFINITY) return null
+    return Pair(bestStart, minOf(durationSeconds, bestStart + length))
+}
+
+private fun makeCreatorPack(
+    json: String,
+    startSeconds: Long,
+    endSeconds: Long
+): Quadruple<String, String, String, String> {
+    val words = JSONObject(json).optJSONArray("result") ?: return Quadruple(
+        "यहाँ से शुरू करें", "इस वीडियो का खास पल", "#Shorts #Reels #Hindi", ""
+    )
+    val selected = mutableListOf<String>()
+    for (i in 0 until words.length()) {
+        val item = words.optJSONObject(i) ?: continue
+        val at = item.optDouble("start", -1.0)
+        if (at >= startSeconds && at < endSeconds) {
+            val word = item.optString("word", "").trim()
+            if (word.isNotBlank()) selected.add(word)
+        }
+    }
+    val text = selected.joinToString(" ")
+    val clean = text.replace(Regex("\\s+"), " ").trim()
+    val title = clean.split(" ").take(9).joinToString(" ").ifBlank { "वीडियो का सबसे खास पल" }
+        .let { if (it.length > 58) it.take(55) + "..." else it }
+    val hook = clean.split(" ").take(6).joinToString(" ").ifBlank { "आखिर में क्या हुआ?" }
+    val tags = "#Shorts #YouTubeShorts #Reels #Hindi #ViralVideo"
+    return Quadruple(hook, title, tags, clean)
+}
+
+private data class Quadruple<A, B, C, D>(
+    val first: A, val second: B, val third: C, val fourth: D
+)
 
 private fun detectFaceCrop(
     context: Context,
