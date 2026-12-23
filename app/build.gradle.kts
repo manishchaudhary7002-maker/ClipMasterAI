@@ -13,8 +13,8 @@ android {
         applicationId = "com.clipmasterai.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.1"
+        versionCode = 4
+        versionName = "3.1"
     }
 
     buildFeatures {
@@ -33,6 +33,7 @@ android {
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.05.00"))
+
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
@@ -43,6 +44,9 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.11.1")
     implementation("androidx.media3:media3-effect:1.11.1")
     implementation("androidx.media3:media3-common:1.11.1")
+
+    // AI Face Detection
+    implementation("com.google.mlkit:face-detection:16.1.7")
 
     // Offline Speech Recognition
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
