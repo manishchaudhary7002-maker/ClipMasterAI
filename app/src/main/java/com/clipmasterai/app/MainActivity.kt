@@ -996,8 +996,8 @@ private fun exportClip(
                 val ratio = minOf(1f, maxSide.toFloat() / maxOf(decoded.width, decoded.height))
                 val image = Bitmap.createScaledBitmap(decoded, (decoded.width * ratio).toInt().coerceAtLeast(1), (decoded.height * ratio).toInt().coerceAtLeast(1), true)
                 if (image !== decoded) decoded.recycle()
-                val overlayStartUs = ((visualStartMs - startMs).coerceAtLeast(0L) * 1000L / speed).toLong()
-                val overlayEndUs = ((visualEndMs - startMs).coerceAtLeast(0L) * 1000L / speed).toLong()
+                val overlayStartUs = (visualStartMs.coerceAtLeast(0L) * 1000L / speed).toLong()
+                val overlayEndUs = (visualEndMs.coerceAtLeast(0L) * 1000L / speed).toLong()
                 if (overlayEndUs > overlayStartUs) videoEffects.add(OverlayEffect(listOf(TimedImageOverlay(image, overlayStartUs, overlayEndUs))))
             }
         } catch (_: Exception) { }
