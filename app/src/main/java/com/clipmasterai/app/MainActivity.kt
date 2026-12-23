@@ -466,6 +466,7 @@ fun ClipMasterScreen(context: Context) {
     }
 }
 
+ 
 private fun exportClip(
     context: Context,
     uri: Uri,
@@ -496,4 +497,80 @@ private fun exportClip(
         .addListener(object : Transformer.Listener {
 
             override fun onCompleted(
-                composition: 
+                composition: androidx.media3.transformer.Composition,
+                exportResult: ExportResult
+            ) {
+                try {
+                    val values = ContentValues().apply {
+                        put(
+                            MediaStore.Video.Media.DISPLAY_NAME,
+                            output.name
+                        )
+                        put(
+                            MediaStore.Video.Media.MIME_TYPE,
+                            "video/mp4"
+                        )
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(
+                                MediaStore.Video.Media.RELATIVE_PATH,
+                                "Movies/ClipMasterAI"
+                            )
+                            put(MediaStore.Video.Media.IS_PENDING, 1)
+                        }
+                    }
+
+                    val collection =
+                        MediaStore.Video.Media.getContentUri(
+                            MediaStore.VOLUME_EXTERNAL_PRIMARY
+                        )
+
+                    val savedUri =
+                        context.contentResolver.insert(collection, values)
+
+                    if (savedUri != null) {
+                        context.contentResolver.openOutputStream(savedUri)?.use { out ->
+                            FileInputStream(output).use { input ->
+                                input.copyTo(out)
+                            }
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val done = ContentValues().apply {
+                                put(MediaStore.Video.Media.IS_PENDING, 0)
+                            }
+
+                            context.contentResolver.update(
+                                savedUri, done, null, null
+                            )
+                        }
+
+                        output.delete()
+                        onDone(true)
+                    } else {
+                        onDone(false)
+                    }
+                } catch (_: Exception) {
+                    output.delete()
+                    onDone(false)
+                }
+            }
+
+            override fun onError(
+                composition: androidx.media3.transformer.Composition,
+                exportResult: ExportResult,
+                exportException: ExportException
+            ) {
+                output.delete()
+                onDone(false)
+            }
+        })
+        .build()
+
+    try {
+        transformer.start(edited, output.absolutePath)
+    } catch (_: Exception) {
+        output.delete()
+        onDone(false)
+    }
+}
