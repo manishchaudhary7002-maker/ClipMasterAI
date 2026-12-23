@@ -1,12 +1,13 @@
+
 package com.clipmasterai.app
 
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
-import android.media.MediaMetadataRetriever
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -31,6 +32,7 @@ import androidx.media3.transformer.Transformer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 
@@ -49,18 +51,34 @@ fun ClipMasterScreen(context: Context) {
     var durationMs by remember { mutableLongStateOf(0L) }
     var startText by remember { mutableStateOf("0") }
     var endText by remember { mutableStateOf("30") }
-    var message by remember { mutableStateOf("अपनी वीडियो चुनकर क्लिप बनाना शुरू करें।") }
+
+    var message by remember { mutableStateOf("अपनी वीडियो चुनें।") }
     var busy by remember { mutableStateOf(false) }
+
+    var selectedLanguage by remember {
+        mutableStateOf(SpeechModelManager.Language.HINDI)
+    }
+
+    var languageMenu by remember { mutableStateOf(false) }
+    var modelReady by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableIntStateOf(0) }
+    var transcript by remember { mutableStateOf("") }
+
     val scope = rememberCoroutineScope()
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
         if (uri != null) {
             videoUri = uri
+
             try {
                 context.contentResolver.takePersistableUriPermission(
-                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             } catch (_: Exception) {}
+
             scope.launch {
                 val info = withContext(Dispatchers.IO) {
                     val retriever = MediaMetadataRetriever()
@@ -69,113 +87,380 @@ fun ClipMasterScreen(context: Context) {
                         val ms = retriever.extractMetadata(
                             MediaMetadataRetriever.METADATA_KEY_DURATION
                         )?.toLongOrNull() ?: 0L
-                        val name = uri.lastPathSegment ?: "Selected video"
-                        Pair(ms, name)
-                    } finally { retriever.release() }
+
+                        Pair(ms, uri.lastPathSegment ?: "Selected video")
+                    } finally {
+                        retriever.release()
+                    }
                 }
+
                 durationMs = info.first
                 videoName = info.second
                 startText = "0"
-                endText = minOf(60L, (info.first / 1000L)).toString()
-                message = if (durationMs > 0) "वीडियो तैयार है। क्लिप की सीमा चुनें।"
-                          else "वीडियो की अवधि पढ़ नहीं पाए। दूसरी वीडियो चुनें।"
+                endText = minOf(60L, info.first / 1000L).toString()
+                transcript = ""
+
+                message = if (durationMs > 0)
+                    "वीडियो तैयार है।"
+                else
+                    "वीडियो की अवधि नहीं पढ़ पाए।"
             }
         }
     }
 
-    MaterialTheme(colorScheme = darkColorScheme(
-        primary = androidx.compose.ui.graphics.Color(0xFFB9A1FF),
-        background = androidx.compose.ui.graphics.Color(0xFF10111A),
-        surface = androidx.compose.ui.graphics.Color(0xFF1A1C29)
-    )) {
-        Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
+    modelReady = remember(selectedLanguage) {
+        SpeechModelManager.isModelDownloaded(context, selectedLanguage)
+    }
+
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = androidx.compose.ui.graphics.Color(0xFFB9A1FF),
+            background = androidx.compose.ui.graphics.Color(0xFF10111A),
+            surface = androidx.compose.ui.graphics.Color(0xFF1A1C29)
+        )
+    ) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background
+        ) { padding ->
+
             Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(20.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(20.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.ContentCut, null, tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(34.dp))
+                    Icon(
+                        Icons.Default.ContentCut,
+                        null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(34.dp)
+                    )
+
                     Spacer(Modifier.width(10.dp))
+
                     Column {
-                        Text("ClipMaster AI", style = MaterialTheme.typography.headlineSmall)
-                        Text("VIDEO CLIP MAKER · VERSION 1.0",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary)
+                        Text(
+                            "ClipMaster AI",
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                        Text(
+                            "VIDEO CLIP MAKER",
+                            style = MaterialTheme.typography.labelSmall
+                        )
                     }
                 }
+
                 Card {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("लंबी वीडियो से छोटी क्लिप", style = MaterialTheme.typography.titleLarge)
-                        Text("पहले वर्जन में फोन में मौजूद वीडियो को काटकर MP4 सेव किया जा सकता है।")
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "लंबी वीडियो से छोटी क्लिप",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+
                         Button(
-                            onClick = { picker.launch(arrayOf("video/*")) },
+                            onClick = {
+                                picker.launch(arrayOf("video/*"))
+                            },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.VideoLibrary, null)
                             Spacer(Modifier.width(8.dp))
                             Text("गैलरी से वीडियो चुनें")
                         }
-                        Text(videoName, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                Card {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("क्लिप की सीमा (सेकंड)", style = MaterialTheme.typography.titleMedium)
-                        OutlinedTextField(
-                            value = startText, onValueChange = { startText = it.filter(Char::isDigit) },
-                            label = { Text("शुरुआत") }, modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
-                        OutlinedTextField(
-                            value = endText, onValueChange = { endText = it.filter(Char::isDigit) },
-                            label = { Text("अंत") }, modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
+
                         Text(
-                            if (durationMs > 0) "वीडियो की कुल अवधि: ${durationMs / 1000} सेकंड"
-                            else "पहले वीडियो चुनें।",
+                            videoName,
                             style = MaterialTheme.typography.bodySmall
                         )
+                    }
+                }
+
+                Card {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "क्लिप की सीमा (सेकंड)",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+
+                        OutlinedTextField(
+                            value = startText,
+                            onValueChange = {
+                                startText = it.filter(Char::isDigit)
+                            },
+                            label = { Text("शुरुआत") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+
+                        OutlinedTextField(
+                            value = endText,
+                            onValueChange = {
+                                endText = it.filter(Char::isDigit)
+                            },
+                            label = { Text("अंत") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+
+                        Text(
+                            if (durationMs > 0)
+                                "कुल अवधि: ${durationMs / 1000} सेकंड"
+                            else
+                                "पहले वीडियो चुनें।"
+                        )
+
                         Button(
                             enabled = videoUri != null && !busy && durationMs > 0,
                             onClick = {
                                 val start = startText.toLongOrNull() ?: 0L
                                 val end = endText.toLongOrNull() ?: 0L
-                                if (end <= start || end - start > 90 || end * 1000 > durationMs) {
-                                    message = "सही समय चुनें। क्लिप 1 से 90 सेकंड की होनी चाहिए।"
+
+                                if (
+                                    end <= start ||
+                                    end - start > 90 ||
+                                    end * 1000 > durationMs
+                                ) {
+                                    message = "1 से 90 सेकंड के बीच सही समय चुनें।"
                                 } else {
                                     busy = true
                                     message = "वीडियो प्रोसेस हो रही है…"
-                                    exportClip(context, videoUri!!, start * 1000, end * 1000,
-                                        onDone = { saved ->
-                                            busy = false
-                                            message = if (saved) "क्लिप Movies/ClipMasterAI में सेव हो गई।"
-                                                      else "एक्सपोर्ट नहीं हो पाया। दूसरी वीडियो आज़माएँ।"
-                                        })
+
+                                    exportClip(
+                                        context,
+                                        videoUri!!,
+                                        start * 1000,
+                                        end * 1000
+                                    ) { saved ->
+                                        busy = false
+                                        message = if (saved)
+                                            "क्लिप Movies/ClipMasterAI में सेव हो गई।"
+                                        else
+                                            "एक्सपोर्ट नहीं हो पाया।"
+                                    }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            if (busy) CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp), strokeWidth = 2.dp
-                            ) else Icon(Icons.Default.ContentCut, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (busy) "बना रहा है…" else "क्लिप एक्सपोर्ट करें")
+                            Text("क्लिप एक्सपोर्ट करें")
                         }
                     }
                 }
+
                 Card {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("YouTube लिंक", style = MaterialTheme.typography.titleMedium)
-                        Text("लिंक से सीधे वीडियो डाउनलोड करना इस शुरुआती वर्जन में शामिल नहीं है। अपनी या अनुमति-प्राप्त वीडियो डाउनलोड/सेव करके गैलरी से चुनें।")
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            "AI Speech-to-Text",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+
+                        Text("भाषा चुनें")
+
+                        Box {
+                            OutlinedButton(
+                                onClick = { languageMenu = true },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (selectedLanguage ==
+                                        SpeechModelManager.Language.HINDI
+                                    ) "हिंदी"
+                                    else "English"
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = languageMenu,
+                                onDismissRequest = {
+                                    languageMenu = false
+                                }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("हिंदी") },
+                                    onClick = {
+                                        selectedLanguage =
+                                            SpeechModelManager.Language.HINDI
+                                        languageMenu = false
+                                    }
+                                )
+
+                                DropdownMenuItem(
+                                    text = { Text("English") },
+                                    onClick = {
+                                        selectedLanguage =
+                                            SpeechModelManager.Language.ENGLISH
+                                        languageMenu = false
+                                    }
+                                )
+                            }
+                        }
+
+                        Text(
+                            if (modelReady)
+                                "भाषा मॉडल डाउनलोड है।"
+                            else
+                                "पहले भाषा मॉडल डाउनलोड करें।"
+                        )
+
+                        Button(
+                            enabled = !busy && !modelReady,
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    downloadProgress = 0
+                                    message = "भाषा मॉडल डाउनलोड हो रहा है…"
+
+                                    try {
+                                        SpeechModelManager.downloadModel(
+                                            context,
+                                            selectedLanguage
+                                        ) { progress ->
+                                            downloadProgress = progress
+                                        }
+
+                                        modelReady = true
+                                        message = "भाषा मॉडल तैयार है।"
+                                    } catch (e: Exception) {
+                                        message =
+                                            "डाउनलोड नहीं हुआ: ${e.message}"
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (modelReady)
+                                    "मॉडल डाउनलोड हो चुका है"
+                                else
+                                    "Download Language Model"
+                            )
+                        }
+
+                        if (downloadProgress > 0 && downloadProgress < 100) {
+                            LinearProgressIndicator(
+                                progress = { downloadProgress / 100f },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text("$downloadProgress%")
+                        }
+
+                        Button(
+                            enabled = videoUri != null &&
+                                modelReady &&
+                                !busy &&
+                                durationMs > 0,
+                            onClick = {
+                                val start = startText.toLongOrNull() ?: 0L
+                                val end = endText.toLongOrNull() ?: 0L
+
+                                if (
+                                    end <= start ||
+                                    end - start > 90 ||
+                                    end * 1000 > durationMs
+                                ) {
+                                    message = "पहले सही Start और End चुनें।"
+                                } else {
+                                    scope.launch {
+                                        busy = true
+                                        transcript = ""
+                                        message = "ऑडियो पहचाना जा रहा है…"
+
+                                        val audioFile = File(
+                                            context.cacheDir,
+                                            "clipmaster_audio.pcm"
+                                        )
+
+                                        try {
+                                            val path = SpeechModelManager.modelPath(
+                                                context,
+                                                selectedLanguage
+                                            )
+
+                                            val result = withContext(Dispatchers.IO) {
+                                                AudioExtractor.extractClipAudio(
+                                                    context,
+                                                    videoUri!!,
+                                                    start * 1000,
+                                                    end * 1000,
+                                                    audioFile
+                                                )
+
+                                                val recognizer =
+                                                    SpeechRecognizerHelper(context)
+
+                                                try {
+                                                    recognizer.loadModel(path)
+
+                                                    val json =
+                                                        recognizer.recognize(audioFile)
+
+                                                    JSONObject(json).optString(
+                                                        "text",
+                                                        json
+                                                    )
+                                                } finally {
+                                                    recognizer.close()
+                                                }
+                                            }
+
+                                            transcript = result.ifBlank {
+                                                "कोई आवाज़ पहचान नहीं पाई।"
+                                            }
+
+                                            message = "Transcription पूरी हुई।"
+
+                                        } catch (e: Exception) {
+                                            message =
+                                                "पहचान नहीं हो पाई: ${e.message}"
+                                        } finally {
+                                            audioFile.delete()
+                                            busy = false
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Transcribe Selected Clip")
+                        }
+
+                        if (transcript.isNotBlank()) {
+                            HorizontalDivider()
+
+                            Text(
+                                "पहचाना गया टेक्स्ट",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+
+                            Text(transcript)
+                        }
                     }
                 }
-                Text(message, color = MaterialTheme.colorScheme.primary)
-                Text("नोट: यह बेसिक ट्रिमर है। AI highlights, auto hooks, captions और 9:16 smart reframing अगले चरण में जोड़े जाएँगे।",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                Text(
+                    message,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                Text(
+                    "नोट: हिंदी और English के अलग-अलग मॉडल हैं। " +
+                        "पहली बार मॉडल डाउनलोड करने के लिए इंटरनेट चाहिए।",
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
     }
@@ -188,7 +473,11 @@ private fun exportClip(
     endMs: Long,
     onDone: (Boolean) -> Unit
 ) {
-    val output = File(context.cacheDir, "clipmaster_${System.currentTimeMillis()}.mp4")
+    val output = File(
+        context.cacheDir,
+        "clipmaster_${System.currentTimeMillis()}.mp4"
+    )
+
     val mediaItem = MediaItem.Builder()
         .setUri(uri)
         .setClippingConfiguration(
@@ -196,56 +485,15 @@ private fun exportClip(
                 .setStartPositionMs(startMs)
                 .setEndPositionMs(endMs)
                 .build()
-        ).build()
+        )
+        .build()
+
     val edited = EditedMediaItem.Builder(mediaItem).build()
+
     val transformer = Transformer.Builder(context)
         .setVideoMimeType(MimeTypes.VIDEO_H264)
         .setAudioMimeType(MimeTypes.AUDIO_AAC)
         .addListener(object : Transformer.Listener {
-            override fun onCompleted(composition: androidx.media3.transformer.Composition,
-                                     exportResult: ExportResult) {
-                try {
-                    val values = ContentValues().apply {
-                        put(MediaStore.Video.Media.DISPLAY_NAME, output.name)
-                        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/ClipMasterAI")
-                            put(MediaStore.Video.Media.IS_PENDING, 1)
-                        }
-                    }
-                    val collection = MediaStore.Video.Media.getContentUri(
-                        MediaStore.VOLUME_EXTERNAL_PRIMARY
-                    )
-                    val savedUri = context.contentResolver.insert(collection, values)
-                    if (savedUri != null) {
-                        context.contentResolver.openOutputStream(savedUri)?.use { out ->
-                            FileInputStream(output).use { input -> input.copyTo(out) }
-                        }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            val done = ContentValues().apply {
-                                put(MediaStore.Video.Media.IS_PENDING, 0)
-                            }
-                            context.contentResolver.update(savedUri, done, null, null)
-                        }
-                        output.delete()
-                        onDone(true)
-                    } else onDone(false)
-                } catch (_: Exception) { onDone(false) }
-            }
 
-            override fun onError(
-                composition: androidx.media3.transformer.Composition,
-                exportResult: ExportResult,
-                exportException: ExportException
-            ) {
-                output.delete()
-                onDone(false)
-            }
-        }).build()
-    try {
-        transformer.start(edited, output.absolutePath)
-    } catch (_: Exception) {
-        output.delete()
-        onDone(false)
-    }
-}
+            override fun onCompleted(
+                composition: 
