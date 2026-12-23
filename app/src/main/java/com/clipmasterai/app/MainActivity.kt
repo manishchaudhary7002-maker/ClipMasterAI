@@ -1,6 +1,8 @@
 package com.clipmasterai.app
 
 import android.content.ContentValues
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
@@ -158,15 +160,20 @@ fun ClipMasterScreen(context: Context) {
                             "ClipMaster AI",
                             style = MaterialTheme.typography.headlineSmall
                         )
-                        Text("VIDEO CLIP MAKER")
+                        Text("AI VIDEO STUDIO  •  CREATOR TOOLS")
                     }
                 }
 
-                Card {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = androidx.compose.ui.graphics.Color(0xFF24243A)
+                    )
+                ) {
                     Column(
-                        Modifier.padding(18.dp),
+                        Modifier.padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Text("✨ CREATOR WORKSPACE", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                         Text(
                             "लंबी वीडियो से छोटी क्लिप",
                             style = MaterialTheme.typography.titleLarge
@@ -253,6 +260,30 @@ fun ClipMasterScreen(context: Context) {
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
+
+                        Text("Quick clip presets", style = MaterialTheme.typography.labelLarge)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(15, 30, 60).forEach { seconds ->
+                                OutlinedButton(
+                                    enabled = durationMs > 0,
+                                    onClick = {
+                                        val start = startText.toLongOrNull() ?: 0L
+                                        val end = minOf(
+                                            durationMs / 1000L,
+                                            start + seconds
+                                        )
+                                        endText = end.toString()
+                                        message = "$seconds सेकंड का क्लिप प्रीसेट चुना गया।"
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("${seconds}s")
+                                }
+                            }
+                        }
 
                         Text(
                             if (durationMs > 0)
@@ -496,14 +527,41 @@ val result = withContext(Dispatchers.IO) {
                             HorizontalDivider()
                             Text("पहचाना गया टेक्स्ट")
                             Text(transcript)
+                            OutlinedButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(
+                                        Context.CLIPBOARD_SERVICE
+                                    ) as ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("ClipMaster transcript", transcript)
+                                    )
+                                    message = "ट्रांसक्रिप्ट कॉपी हो गया।"
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("ट्रांसक्रिप्ट कॉपी करें")
+                            }
                         }
                     }
                 }
 
-                Text(
-                    message,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                if (busy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    Column(
+                        Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("STUDIO STATUS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text(message, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
 
                 Text(
                     "नोट: पहली बार भाषा मॉडल डाउनलोड करने के लिए इंटरनेट चाहिए।",
