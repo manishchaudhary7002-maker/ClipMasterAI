@@ -43,6 +43,7 @@ import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextOverlay
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.RgbFilter
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
@@ -82,6 +83,7 @@ fun ClipMasterScreen(context: Context) {
 
     var outputRatio by remember { mutableStateOf("9:16") }
     var selectedSpeed by remember { mutableFloatStateOf(1f) }
+    var selectedFilter by remember { mutableStateOf("Original") }
     var captionText by remember { mutableStateOf("") }
     var visualImageUri by remember { mutableStateOf<Uri?>(null) }
     var visualImageName by remember { mutableStateOf("कोई visual image नहीं चुनी") }
@@ -280,6 +282,25 @@ fun ClipMasterScreen(context: Context) {
                                     }, modifier = Modifier.weight(1f)) {
                                         Text("${speed}x")
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Card {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("🎨 VIDEO FILTERS", style = MaterialTheme.typography.titleMedium)
+                        Text("चुना हुआ filter export की गई वीडियो पर लागू होगा।", style = MaterialTheme.typography.bodySmall)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("Original", "B&W", "Negative").forEach { filter ->
+                                if (selectedFilter == filter) {
+                                    Button(onClick = { selectedFilter = filter }, modifier = Modifier.weight(1f)) { Text(filter) }
+                                } else {
+                                    OutlinedButton(onClick = { selectedFilter = filter; message = "$filter filter चुना गया।" }, modifier = Modifier.weight(1f)) { Text(filter) }
                                 }
                             }
                         }
@@ -514,6 +535,7 @@ fun ClipMasterScreen(context: Context) {
                                                 crop,
                                                 selectedSpeed,
                                                 outputRatio,
+                                                selectedFilter,
                                                 captionText,
                                                 visualImageUri,
                                                 (visualStartText.toLongOrNull() ?: 0L) * 1000L,
@@ -1026,6 +1048,7 @@ private fun exportClip(
     crop: Crop?,
     speed: Float,
     outputRatio: String,
+    selectedFilter: String,
     captionText: String,
     visualImageUri: Uri?,
     visualStartMs: Long,
@@ -1053,6 +1076,10 @@ private fun exportClip(
     if (outputRatio != "Original") {
         val outputHeight = if (outputRatio == "1:1") 1080 else 1920
         videoEffects.add(Presentation.createForWidthAndHeight(1080, outputHeight, Presentation.LAYOUT_SCALE_TO_FIT))
+    }
+    when (selectedFilter) {
+        "B&W" -> videoEffects.add(RgbFilter.createGrayscaleFilter())
+        "Negative" -> videoEffects.add(RgbFilter.createInvertedFilter())
     }
     if (visualImageUri != null && visualEndMs > visualStartMs) {
         try {
