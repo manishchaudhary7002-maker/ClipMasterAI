@@ -1,12 +1,11 @@
-
 package com.clipmasterai.app
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,10 +24,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Crop
+import androidx.media3.effect.Presentation
 import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetectorOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,15 +44,16 @@ import java.io.File
 import java.io.FileInputStream
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { ClipMasterScreen(this) }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, UnstableApi::class)
 @Composable
 fun ClipMasterScreen(context: Context) {
+
     var videoUri by remember { mutableStateOf<Uri?>(null) }
     var videoName by remember { mutableStateOf("अभी कोई वीडियो नहीं चुनी") }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -54,6 +62,8 @@ fun ClipMasterScreen(context: Context) {
 
     var message by remember { mutableStateOf("अपनी वीडियो चुनें।") }
     var busy by remember { mutableStateOf(false) }
+
+    var verticalCrop by remember { mutableStateOf(false) }
 
     var selectedLanguage by remember {
         mutableStateOf(SpeechModelManager.Language.HINDI)
@@ -99,6 +109,7 @@ fun ClipMasterScreen(context: Context) {
                 startText = "0"
                 endText = minOf(60L, info.first / 1000L).toString()
                 transcript = ""
+                verticalCrop = false
 
                 message = if (durationMs > 0)
                     "वीडियो तैयार है।"
@@ -147,10 +158,7 @@ fun ClipMasterScreen(context: Context) {
                             "ClipMaster AI",
                             style = MaterialTheme.typography.headlineSmall
                         )
-                        Text(
-                            "VIDEO CLIP MAKER",
-                            style = MaterialTheme.typography.labelSmall
-                        )
+                        Text("VIDEO CLIP MAKER")
                     }
                 }
 
@@ -175,9 +183,43 @@ fun ClipMasterScreen(context: Context) {
                             Text("गैलरी से वीडियो चुनें")
                         }
 
+                        Text(videoName)
+                    }
+                }
+
+                Card {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Text(
-                            videoName,
-                            style = MaterialTheme.typography.bodySmall
+                            "वीडियो फॉर्मेट",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = verticalCrop,
+                                onCheckedChange = {
+                                    verticalCrop = it
+                                }
+                            )
+                            Column {
+                                Text("AI Auto Crop — 9:16")
+                                Text(
+                                    "चेहरा पहचानकर क्रॉप की जगह चुनेगा",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+
+                        Text(
+                            if (verticalCrop)
+                                "आउटपुट: 1080 × 1920"
+                            else
+                                "आउटपुट: मूल वीडियो का अनुपात"
                         )
                     }
                 }
@@ -235,17 +277,38 @@ fun ClipMasterScreen(context: Context) {
                                     busy = true
                                     message = "वीडियो प्रोसेस हो रही है…"
 
-                                    exportClip(
-                                        context,
-                                        videoUri!!,
-                                        start * 1000,
-                                        end * 1000
-                                    ) { saved ->
-                                        busy = false
-                                        message = if (saved)
-                                            "क्लिप Movies/ClipMasterAI में सेव हो गई।"
-                                        else
-                                            "एक्सपोर्ट नहीं हो पाया।"
+                                    scope.launch {
+                                        try {
+                                            val crop = if (verticalCrop) {
+                                                withContext(Dispatchers.IO) {
+                                                    detectFaceCrop(
+                                                        context,
+                                                        videoUri!!,
+                                                        start * 1000
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            }
+
+                                            exportClip(
+                                                context,
+                                                videoUri!!,
+                                                start * 1000,
+                                                end * 1000,
+                                                crop
+                                            ) { saved ->
+                                                busy = false
+                                                message = if (saved)
+                                                    "क्लिप Movies/ClipMasterAI में सेव हो गई।"
+                                                else
+                                                    "एक्सपोर्ट नहीं हो पाया।"
+                                            }
+
+                                        } catch (e: Exception) {
+                                            busy = false
+                                            message = "प्रोसेसिंग में समस्या: ${e.message}"
+                                        }
                                     }
                                 }
                             },
@@ -276,8 +339,7 @@ fun ClipMasterScreen(context: Context) {
                                 Text(
                                     if (selectedLanguage ==
                                         SpeechModelManager.Language.HINDI
-                                    ) "हिंदी"
-                                    else "English"
+                                    ) "हिंदी" else "English"
                                 )
                             }
 
@@ -333,8 +395,7 @@ fun ClipMasterScreen(context: Context) {
                                         modelReady = true
                                         message = "भाषा मॉडल तैयार है।"
                                     } catch (e: Exception) {
-                                        message =
-                                            "डाउनलोड नहीं हुआ: ${e.message}"
+                                        message = "डाउनलोड नहीं हुआ: ${e.message}"
                                     } finally {
                                         busy = false
                                     }
@@ -404,7 +465,6 @@ fun ClipMasterScreen(context: Context) {
 
                                                 try {
                                                     recognizer.loadModel(path)
-
                                                     val json =
                                                         recognizer.recognize(audioFile)
 
@@ -412,165 +472,4 @@ fun ClipMasterScreen(context: Context) {
                                                         "text",
                                                         json
                                                     )
-                                                } finally {
-                                                    recognizer.close()
-                                                }
-                                            }
-
-                                            transcript = result.ifBlank {
-                                                "कोई आवाज़ पहचान नहीं पाई।"
-                                            }
-
-                                            message = "Transcription पूरी हुई।"
-
-                                        } catch (e: Exception) {
-                                            message =
-                                                "पहचान नहीं हो पाई: ${e.message}"
-                                        } finally {
-                                            audioFile.delete()
-                                            busy = false
-                                        }
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Transcribe Selected Clip")
-                        }
-
-                        if (transcript.isNotBlank()) {
-                            HorizontalDivider()
-
-                            Text(
-                                "पहचाना गया टेक्स्ट",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-
-                            Text(transcript)
-                        }
-                    }
-                }
-
-                Text(
-                    message,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                Text(
-                    "नोट: हिंदी और English के अलग-अलग मॉडल हैं। " +
-                        "पहली बार मॉडल डाउनलोड करने के लिए इंटरनेट चाहिए।",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-        }
-    }
-}
-
- 
-private fun exportClip(
-    context: Context,
-    uri: Uri,
-    startMs: Long,
-    endMs: Long,
-    onDone: (Boolean) -> Unit
-) {
-    val output = File(
-        context.cacheDir,
-        "clipmaster_${System.currentTimeMillis()}.mp4"
-    )
-
-    val mediaItem = MediaItem.Builder()
-        .setUri(uri)
-        .setClippingConfiguration(
-            MediaItem.ClippingConfiguration.Builder()
-                .setStartPositionMs(startMs)
-                .setEndPositionMs(endMs)
-                .build()
-        )
-        .build()
-
-    val edited = EditedMediaItem.Builder(mediaItem).build()
-
-    val transformer = Transformer.Builder(context)
-        .setVideoMimeType(MimeTypes.VIDEO_H264)
-        .setAudioMimeType(MimeTypes.AUDIO_AAC)
-        .addListener(object : Transformer.Listener {
-
-            override fun onCompleted(
-                composition: androidx.media3.transformer.Composition,
-                exportResult: ExportResult
-            ) {
-                try {
-                    val values = ContentValues().apply {
-                        put(
-                            MediaStore.Video.Media.DISPLAY_NAME,
-                            output.name
-                        )
-                        put(
-                            MediaStore.Video.Media.MIME_TYPE,
-                            "video/mp4"
-                        )
-
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            put(
-                                MediaStore.Video.Media.RELATIVE_PATH,
-                                "Movies/ClipMasterAI"
-                            )
-                            put(MediaStore.Video.Media.IS_PENDING, 1)
-                        }
-                    }
-
-                    val collection =
-                        MediaStore.Video.Media.getContentUri(
-                            MediaStore.VOLUME_EXTERNAL_PRIMARY
-                        )
-
-                    val savedUri =
-                        context.contentResolver.insert(collection, values)
-
-                    if (savedUri != null) {
-                        context.contentResolver.openOutputStream(savedUri)?.use { out ->
-                            FileInputStream(output).use { input ->
-                                input.copyTo(out)
-                            }
-                        }
-
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            val done = ContentValues().apply {
-                                put(MediaStore.Video.Media.IS_PENDING, 0)
-                            }
-
-                            context.contentResolver.update(
-                                savedUri, done, null, null
-                            )
-                        }
-
-                        output.delete()
-                        onDone(true)
-                    } else {
-                        onDone(false)
-                    }
-                } catch (_: Exception) {
-                    output.delete()
-                    onDone(false)
-                }
-            }
-
-            override fun onError(
-                composition: androidx.media3.transformer.Composition,
-                exportResult: ExportResult,
-                exportException: ExportException
-            ) {
-                output.delete()
-                onDone(false)
-            }
-        })
-        .build()
-
-    try {
-        transformer.start(edited, output.absolutePath)
-    } catch (_: Exception) {
-        output.delete()
-        onDone(false)
-    }
-}
+                                                } finally 
