@@ -20,6 +20,7 @@ class SpeechRecognizerHelper(
             ?: throw IllegalStateException("Speech model not loaded")
 
         val recognizer = Recognizer(loadedModel, 16000.0f)
+        recognizer.setWords(true)
 
         return try {
             audioFile.inputStream().buffered().use { input ->
