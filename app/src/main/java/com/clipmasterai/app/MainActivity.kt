@@ -90,6 +90,7 @@ fun ClipMasterScreen(context: Context) {
     var visualStartText by remember { mutableStateOf("2") }
     var visualEndText by remember { mutableStateOf("7") }
     var autoWordCaptions by remember { mutableStateOf(true) }
+    var captionStyle by remember { mutableStateOf("Yellow Pop") }
 
 
     var selectedLanguage by remember {
@@ -540,7 +541,8 @@ fun ClipMasterScreen(context: Context) {
                                                 visualImageUri,
                                                 (visualStartText.toLongOrNull() ?: 0L) * 1000L,
                                                 (visualEndText.toLongOrNull() ?: 0L) * 1000L,
-                                                timedWordsJson
+                                                timedWordsJson,
+                                                captionStyle
                                             ) { saved ->
                                                 busy = false
                                                 message = if (saved)
@@ -593,7 +595,17 @@ fun ClipMasterScreen(context: Context) {
                             Checkbox(checked = autoWordCaptions, onCheckedChange = { autoWordCaptions = it })
                             Text("Export के समय auto word-sync captions")
                         }
-                        Text("इसके लिए चुनी हुई भाषा का Vosk model डाउनलोड होना चाहिए।", style = MaterialTheme.typography.bodySmall)
+                        Text("Hindi model से Roman Hindi और English model से English words मिलेंगे।", style = MaterialTheme.typography.bodySmall)
+                        Text("Caption Style", style = MaterialTheme.typography.titleMedium)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("Yellow Pop", "Cyan Glow", "Classic").forEach { style ->
+                                if (captionStyle == style) {
+                                    Button(onClick = { captionStyle = style }, modifier = Modifier.weight(1f)) { Text(style) }
+                                } else {
+                                    OutlinedButton(onClick = { captionStyle = style }, modifier = Modifier.weight(1f)) { Text(style) }
+                                }
+                            }
+                        }
                         HorizontalDivider()
                         Text("Premium Caption Overlay", style = MaterialTheme.typography.titleLarge)
                         Text("अपना छोटा कैप्शन लिखें; यह पूरी क्लिप पर नीचे स्टाइल में दिखेगा।", style = MaterialTheme.typography.bodySmall)
@@ -1054,6 +1066,7 @@ private fun exportClip(
     visualStartMs: Long,
     visualEndMs: Long,
     timedWordsJson: String?,
+    captionStyle: String,
     onDone: (Boolean) -> Unit
 ) {
     val output = File(
@@ -1097,7 +1110,7 @@ private fun exportClip(
     }
     if (!timedWordsJson.isNullOrBlank()) {
         try {
-            videoEffects.add(OverlayEffect(listOf(TimedRomanHindiWordOverlay(timedWordsJson, speed))))
+            videoEffects.add(OverlayEffect(listOf(TimedRomanHindiWordOverlay(timedWordsJson, speed, captionStyle))))
         } catch (_: Exception) { }
     }
     if (captionText.isNotBlank()) {
@@ -1201,7 +1214,8 @@ private fun exportClip(
 @UnstableApi
 private class TimedRomanHindiWordOverlay(
     json: String,
-    private val speed: Float
+    private val speed: Float,
+    private val captionStyle: String
 ) : BitmapOverlay() {
     private data class Word(val start: Double, val end: Double, val text: String)
     private val words = try {
@@ -1236,7 +1250,11 @@ private class TimedRomanHindiWordOverlay(
             paint.color = Color.BLACK
             canvas.drawText(word.text, 540f, 125f, paint)
             paint.style = android.graphics.Paint.Style.FILL
-            paint.color = Color.rgb(255, 220, 45)
+            paint.color = when (captionStyle) {
+                "Cyan Glow" -> Color.rgb(70, 235, 255)
+                "Classic" -> Color.WHITE
+                else -> Color.rgb(255, 220, 45)
+            }
             canvas.drawText(word.text, 540f, 125f, paint)
             canvas.restore()
         }
@@ -1247,7 +1265,7 @@ private class TimedRomanHindiWordOverlay(
         StaticOverlaySettings.Builder()
             .setBackgroundFrameAnchor(0f, -0.62f)
             .setOverlayFrameAnchor(0f, 0f)
-            .setScale(0.9f, 0.9f)
+            .setScale(if (captionStyle == "Classic") 0.82f else 0.9f, if (captionStyle == "Classic") 0.82f else 0.9f)
             .build()
 
     override fun release() {
