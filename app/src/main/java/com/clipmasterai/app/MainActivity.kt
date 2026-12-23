@@ -24,7 +24,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Crop
@@ -66,6 +68,7 @@ fun ClipMasterScreen(context: Context) {
     var busy by remember { mutableStateOf(false) }
 
     var verticalCrop by remember { mutableStateOf(false) }
+    var selectedSpeed by remember { mutableFloatStateOf(1f) }
 
     var selectedLanguage by remember {
         mutableStateOf(SpeechModelManager.Language.HINDI)
@@ -236,6 +239,35 @@ fun ClipMasterScreen(context: Context) {
                         Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Text("वीडियो स्पीड", style = MaterialTheme.typography.titleMedium)
+                        Text("एक्सपोर्ट में वीडियो और ऑडियो दोनों की स्पीड बदलेगी।", style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(0.5f, 1f, 1.5f, 2f).forEach { speed ->
+                                if (selectedSpeed == speed) {
+                                    Button(onClick = { selectedSpeed = speed }, modifier = Modifier.weight(1f)) {
+                                        Text("${speed}x")
+                                    }
+                                } else {
+                                    OutlinedButton(onClick = {
+                                        selectedSpeed = speed
+                                        message = "${speed}x स्पीड चुनी गई।"
+                                    }, modifier = Modifier.weight(1f)) {
+                                        Text("${speed}x")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Card {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Text(
                             "क्लिप की सीमा (सेकंड)",
                             style = MaterialTheme.typography.titleMedium
@@ -328,7 +360,8 @@ fun ClipMasterScreen(context: Context) {
                                                 videoUri!!,
                                                 start * 1000,
                                                 end * 1000,
-                                                crop
+                                                crop,
+                                                selectedSpeed
                                             ) { saved ->
                                                 busy = false
                                                 message = if (saved)
@@ -685,6 +718,7 @@ private fun exportClip(
     startMs: Long,
     endMs: Long,
     crop: Crop?,
+    speed: Float,
     onDone: (Boolean) -> Unit
 ) {
     val output = File(
@@ -715,7 +749,13 @@ private fun exportClip(
         emptyList()
     }
 
+    val speedProvider = object : SpeedProvider {
+        override fun getSpeed(presentationTimeUs: Long): Float = speed
+        override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+    }
+
     val edited = EditedMediaItem.Builder(mediaItem)
+        .setSpeed(speedProvider)
         .setEffects(Effects(emptyList(), videoEffects))
         .build()
 
