@@ -9,6 +9,13 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.graphics.Color
+import android.text.Spannable
+import android.text.SpannableString
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.graphics.Typeface
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -30,6 +37,9 @@ import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Crop
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.effect.TextOverlay
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
@@ -67,8 +77,9 @@ fun ClipMasterScreen(context: Context) {
     var message by remember { mutableStateOf("अपनी वीडियो चुनें।") }
     var busy by remember { mutableStateOf(false) }
 
-    var verticalCrop by remember { mutableStateOf(false) }
+    var outputRatio by remember { mutableStateOf("9:16") }
     var selectedSpeed by remember { mutableFloatStateOf(1f) }
+    var captionText by remember { mutableStateOf("") }
 
     var selectedLanguage by remember {
         mutableStateOf(SpeechModelManager.Language.HINDI)
@@ -114,7 +125,8 @@ fun ClipMasterScreen(context: Context) {
                 startText = "0"
                 endText = minOf(60L, info.first / 1000L).toString()
                 transcript = ""
-                verticalCrop = false
+                outputRatio = "9:16"
+                captionText = ""
 
                 message = if (durationMs > 0)
                     "वीडियो तैयार है।"
@@ -202,35 +214,25 @@ fun ClipMasterScreen(context: Context) {
                         Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            "वीडियो फॉर्मेट",
-                            style = MaterialTheme.typography.titleLarge
-                        )
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = verticalCrop,
-                                onCheckedChange = {
-                                    verticalCrop = it
+                        Text("आउटपुट रेशियो", style = MaterialTheme.typography.titleLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            listOf("9:16", "1:1", "Original").forEach { ratio ->
+                                if (outputRatio == ratio) {
+                                    Button(onClick = { outputRatio = ratio }, modifier = Modifier.weight(1f)) { Text(ratio) }
+                                } else {
+                                    OutlinedButton(onClick = { outputRatio = ratio }, modifier = Modifier.weight(1f)) { Text(ratio) }
                                 }
-                            )
-                            Column {
-                                Text("AI Auto Crop — 9:16")
-                                Text(
-                                    "वीडियो के कई हिस्सों में चेहरा देखकर 9:16 क्रॉप चुनेगा",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
                             }
                         }
-
                         Text(
-                            if (verticalCrop)
-                                "आउटपुट: 1080 × 1920"
-                            else
-                                "आउटपुट: मूल वीडियो का अनुपात"
+                            when (outputRatio) {
+                                "9:16" -> "Shorts / Reels • 1080 × 1920"
+                                "1:1" -> "Square post • 1080 × 1080"
+                                else -> "मूल वीडियो का अनुपात"
+                            },
+                            style = MaterialTheme.typography.bodySmall
                         )
+                        Text("AI face-aware crop चुने गए रेशियो में चेहरे को केंद्र के पास रखने की कोशिश करेगा।", style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
@@ -293,6 +295,17 @@ fun ClipMasterScreen(context: Context) {
                             singleLine = true
                         )
 
+                        Button(
+                            enabled = durationMs > 0 && !busy,
+                            onClick = {
+                                startText = "0"
+                                endText = minOf(30L, durationMs / 1000L).toString()
+                                outputRatio = "9:16"
+                                selectedSpeed = 1f
+                                message = "Shorts preset तैयार: 9:16 और 30 सेकंड तक।"
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("✨ Auto Shorts Setup — 30s") }
                         Text("Quick clip presets", style = MaterialTheme.typography.labelLarge)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -342,18 +355,17 @@ fun ClipMasterScreen(context: Context) {
 
                                     scope.launch {
                                         try {
-                                            val crop = if (verticalCrop) {
+                                            val crop = if (outputRatio != "Original") {
                                                 withContext(Dispatchers.IO) {
                                                     detectFaceCrop(
                                                         context,
                                                         videoUri!!,
                                                         start * 1000,
-                                                        end * 1000
+                                                        end * 1000,
+                                                        if (outputRatio == "1:1") 1f else 9f / 16f
                                                     )
                                                 }
-                                            } else {
-                                                null
-                                            }
+                                            } else null
 
                                             exportClip(
                                                 context,
@@ -361,7 +373,9 @@ fun ClipMasterScreen(context: Context) {
                                                 start * 1000,
                                                 end * 1000,
                                                 crop,
-                                                selectedSpeed
+                                                selectedSpeed,
+                                                outputRatio,
+                                                captionText
                                             ) { saved ->
                                                 busy = false
                                                 message = if (saved)
@@ -381,6 +395,25 @@ fun ClipMasterScreen(context: Context) {
                         ) {
                             Text("क्लिप एक्सपोर्ट करें")
                         }
+                    }
+                }
+
+                Card {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Premium Caption Overlay", style = MaterialTheme.typography.titleLarge)
+                        Text("अपना छोटा कैप्शन लिखें; यह पूरी क्लिप पर नीचे स्टाइल में दिखेगा।", style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(
+                            value = captionText,
+                            onValueChange = { captionText = it.take(90) },
+                            label = { Text("वीडियो कैप्शन / Hook") },
+                            placeholder = { Text("जैसे: अंत तक देखना! 🔥") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 2
+                        )
+                        Text("Auto word-by-word synced subtitles अगले चरण में जोड़ेंगे; यह अभी fixed overlay है।", style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
@@ -609,7 +642,8 @@ private fun detectFaceCrop(
     context: Context,
     uri: Uri,
     startMs: Long,
-    endMs: Long
+    endMs: Long,
+    targetRatio: Float
 ): Crop {
     val retriever = MediaMetadataRetriever()
     try {
@@ -687,8 +721,6 @@ private fun detectFaceCrop(
         val centerX = median(centersX)
         val centerY = median(centersY)
         val sourceRatio = frameWidth.toFloat() / frameHeight.toFloat()
-        val targetRatio = 9f / 16f
-
         if (sourceRatio > targetRatio) {
             val halfWidth = targetRatio / sourceRatio
             val center = centerX * 2f - 1f
@@ -719,6 +751,8 @@ private fun exportClip(
     endMs: Long,
     crop: Crop?,
     speed: Float,
+    outputRatio: String,
+    captionText: String,
     onDone: (Boolean) -> Unit
 ) {
     val output = File(
@@ -736,17 +770,22 @@ private fun exportClip(
         )
         .build()
 
-    val videoEffects = if (crop != null) {
-        listOf(
-            crop,
-            Presentation.createForWidthAndHeight(
-                1080,
-                1920,
-                Presentation.LAYOUT_SCALE_TO_FIT
-            )
-        )
-    } else {
-        emptyList()
+    val videoEffects = mutableListOf<androidx.media3.common.Effect>()
+    if (crop != null) videoEffects.add(crop)
+    if (outputRatio != "Original") {
+        val outputHeight = if (outputRatio == "1:1") 1080 else 1920
+        videoEffects.add(Presentation.createForWidthAndHeight(1080, outputHeight, Presentation.LAYOUT_SCALE_TO_FIT))
+    }
+    if (captionText.isNotBlank()) {
+        val styledCaption = SpannableString(captionText.trim())
+        styledCaption.setSpan(ForegroundColorSpan(Color.WHITE), 0, styledCaption.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        styledCaption.setSpan(BackgroundColorSpan(Color.argb(210, 20, 20, 28)), 0, styledCaption.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        styledCaption.setSpan(StyleSpan(Typeface.BOLD), 0, styledCaption.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val captionSettings = StaticOverlaySettings.Builder()
+            .setBackgroundFrameAnchor(0f, -0.72f)
+            .setOverlayFrameAnchor(0f, 0f)
+            .build()
+        videoEffects.add(OverlayEffect(listOf(TextOverlay.createStaticTextOverlay(styledCaption, captionSettings))))
     }
 
     val speedProvider = object : SpeedProvider {
