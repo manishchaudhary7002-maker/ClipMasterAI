@@ -21,10 +21,10 @@ jobs:
           java-version: "17"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses
+        uses: android-actions/setup-android@v4
+with:
+  accept-android-sdk-licenses: true
+  log-accepted-android-sdk-licenses: false
 
       - name: Install Gradle
         uses: gradle/actions/setup-gradle@v4
