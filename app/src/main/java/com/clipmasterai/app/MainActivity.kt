@@ -451,32 +451,26 @@ fun ClipMasterScreen(context: Context) {
                                                 selectedLanguage
                                             )
 
-                                            val result = withContext(Dispatchers.IO) {
-                                                AudioExtractor.extractClipAudio(
-                                                    context,
-                                                    videoUri!!,
-                                                    start * 1000,
-                                                    end * 1000,
-                                                    audioFile
-                                                )
+                                            
+val result = withContext(Dispatchers.IO) {
+    AudioExtractor.extractClipAudio(
+        context,
+        videoUri!!,
+        start * 1000,
+        end * 1000,
+        audioFile
+    )
 
-                                                val recognizer =
-                                                    SpeechRecognizerHelper(context)
+    val recognizer = SpeechRecognizerHelper(context)
 
-                                                try {
-                                                    recognizer.loadModel(path)
-                                                    val json =
-                                                        recognizer.recognize(audioFile)
-
-                                                    JSONObject(json).optString(
-                                                        "text",
-                                                        json
-                                                    )
-                                                
-{
-    recognizer.close()
-                                                }
-                                            }
+    try {
+        recognizer.loadModel(path)
+        val json = recognizer.recognize(audioFile)
+        JSONObject(json).optString("text").ifBlank { json }
+    } finally {
+        recognizer.close()
+    }
+}
 
                                             transcript = result.ifBlank {
                                                 "कोई आवाज़ पहचान नहीं पाई।"
