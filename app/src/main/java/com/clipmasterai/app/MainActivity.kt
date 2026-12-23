@@ -472,4 +472,227 @@ fun ClipMasterScreen(context: Context) {
                                                         "text",
                                                         json
                                                     )
-                                                } finally 
+                                                
+{
+    recognizer.close()
+                                                }
+                                            }
+
+                                            transcript = result.ifBlank {
+                                                "कोई आवाज़ पहचान नहीं पाई।"
+                                            }
+                                            message = "Transcription पूरी हुई।"
+
+                                        } catch (e: Exception) {
+                                            message = "पहचान नहीं हो पाई: ${e.message}"
+                                        } finally {
+                                            audioFile.delete()
+                                            busy = false
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Transcribe Selected Clip")
+                        }
+
+                        if (transcript.isNotBlank()) {
+                            HorizontalDivider()
+                            Text("पहचाना गया टेक्स्ट")
+                            Text(transcript)
+                        }
+                    }
+                }
+
+                Text(
+                    message,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                Text(
+                    "नोट: पहली बार भाषा मॉडल डाउनलोड करने के लिए इंटरनेट चाहिए।",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+    }
+}
+
+private fun detectFaceCrop(
+    context: Context,
+    uri: Uri,
+    startMs: Long
+): Crop? {
+    val retriever = MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(context, uri)
+        val bitmap = retriever.getFrameAtTime(
+            startMs * 1000,
+            MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+        ) ?: return null
+
+        try {
+            val options = FaceDetectorOptions.Builder()
+                .setPerformanceMode(
+                    FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE
+                )
+                .build()
+
+            val detector = FaceDetection.getClient(options)
+            try {
+                val image = InputImage.fromBitmap(bitmap, 0)
+                val faces = Tasks.await(detector.process(image))
+                val face = faces.maxByOrNull {
+                    it.boundingBox.width() * it.boundingBox.height()
+                } ?: return null
+
+                val w = bitmap.width.toFloat()
+                val h = bitmap.height.toFloat()
+                val ratio = 9f / 16f
+                val sourceRatio = w / h
+
+                if (sourceRatio > ratio) {
+                    val half = ratio / sourceRatio
+                    val center = face.boundingBox.centerX() / w * 2f - 1f
+                    val left = (center - half)
+                        .coerceIn(-1f, 1f - 2f * half)
+                    return Crop(left, left + 2f * half, -1f, 1f)
+                }
+
+                if (sourceRatio < ratio) {
+                    val half = sourceRatio / ratio
+                    val center = 1f -
+                        face.boundingBox.centerY() / h * 2f
+                    val bottom = (center - half)
+                        .coerceIn(-1f, 1f - 2f * half)
+                    return Crop(-1f, 1f, bottom, bottom + 2f * half)
+                }
+
+                return null
+            } finally {
+                detector.close()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    } finally {
+        retriever.release()
+    }
+}
+
+@OptIn(UnstableApi::class)
+private fun exportClip(
+    context: Context,
+    uri: Uri,
+    startMs: Long,
+    endMs: Long,
+    crop: Crop?,
+    onDone: (Boolean) -> Unit
+) {
+    val output = File(
+        context.cacheDir,
+        "clipmaster_${System.currentTimeMillis()}.mp4"
+    )
+
+    val mediaItem = MediaItem.Builder()
+        .setUri(uri)
+        .setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(startMs)
+                .setEndPositionMs(endMs)
+                .build()
+        )
+        .build()
+
+    val videoEffects = if (crop != null) {
+        listOf(
+            crop,
+            Presentation.createForWidthAndHeight(
+                1080,
+                1920,
+                Presentation.LAYOUT_SCALE_TO_FIT
+            )
+        )
+    } else {
+        emptyList()
+    }
+
+    val edited = EditedMediaItem.Builder(mediaItem)
+        .setEffects(Effects(emptyList(), videoEffects))
+        .build()
+
+    val transformer = Transformer.Builder(context)
+        .setVideoMimeType(MimeTypes.VIDEO_H264)
+        .setAudioMimeType(MimeTypes.AUDIO_AAC)
+        .addListener(object : Transformer.Listener {
+            override fun onCompleted(
+                composition: androidx.media3.transformer.Composition,
+                exportResult: ExportResult
+            ) {
+                try {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Video.Media.DISPLAY_NAME, output.name)
+                        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(
+                                MediaStore.Video.Media.RELATIVE_PATH,
+                                "Movies/ClipMasterAI"
+                            )
+                            put(MediaStore.Video.Media.IS_PENDING, 1)
+                        }
+                    }
+
+                    val collection =
+                        MediaStore.Video.Media.getContentUri(
+                            MediaStore.VOLUME_EXTERNAL_PRIMARY
+                        )
+                    val savedUri =
+                        context.contentResolver.insert(collection, values)
+
+                    if (savedUri != null) {
+                        context.contentResolver.openOutputStream(savedUri)?.use {
+                            out ->
+                            FileInputStream(output).use { input ->
+                                input.copyTo(out)
+                            }
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val done = ContentValues().apply {
+                                put(MediaStore.Video.Media.IS_PENDING, 0)
+                            }
+                            context.contentResolver.update(
+                                savedUri, done, null, null
+                            )
+                        }
+                        output.delete()
+                        onDone(true)
+                    } else {
+                        onDone(false)
+                    }
+                } catch (_: Exception) {
+                    output.delete()
+                    onDone(false)
+                }
+            }
+
+            override fun onError(
+                composition: androidx.media3.transformer.Composition,
+                exportResult: ExportResult,
+                exportException: ExportException
+            ) {
+                output.delete()
+                onDone(false)
+            }
+        })
+        .build()
+
+    try {
+        transformer.start(edited, output.absolutePath)
+    } catch (_: Exception) {
+        output.delete()
+        onDone(false)
+    }
+}
+
