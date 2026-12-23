@@ -75,6 +75,7 @@ fun ClipMasterScreen(context: Context) {
     var durationMs by remember { mutableLongStateOf(0L) }
     var startText by remember { mutableStateOf("0") }
     var endText by remember { mutableStateOf("30") }
+    var playheadSeconds by remember { mutableFloatStateOf(0f) }
 
     var message by remember { mutableStateOf("अपनी वीडियो चुनें।") }
     var busy by remember { mutableStateOf(false) }
@@ -140,6 +141,7 @@ fun ClipMasterScreen(context: Context) {
                 }
 
                 durationMs = info.first
+                playheadSeconds = 0f
                 videoName = info.second
                 startText = "0"
                 endText = minOf(60L, info.first / 1000L).toString()
@@ -391,6 +393,44 @@ fun ClipMasterScreen(context: Context) {
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Creator Pack Copy करें") }
                         }
+                        HorizontalDivider()
+                        Text("PRO TIMELINE", style = MaterialTheme.typography.titleLarge)
+                        Text("Video track • Audio track • Overlay track", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            "Playhead: ${playheadSeconds.toLong()}s / ${durationMs / 1000L}s",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Slider(
+                            value = playheadSeconds.coerceIn(0f, (durationMs / 1000L).toFloat().coerceAtLeast(1f)),
+                            onValueChange = { playheadSeconds = it },
+                            valueRange = 0f..(durationMs / 1000L).toFloat().coerceAtLeast(1f),
+                            enabled = durationMs > 0 && !busy
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                enabled = durationMs > 0 && !busy && playheadSeconds.toLong() < (endText.toLongOrNull() ?: 0L),
+                                onClick = {
+                                    startText = playheadSeconds.toLong().coerceAtLeast(0L).toString()
+                                    message = "Timeline से clip का start point सेट हो गया।"
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Set In") }
+                            OutlinedButton(
+                                enabled = durationMs > 0 && !busy && playheadSeconds.toLong() > (startText.toLongOrNull() ?: 0L),
+                                onClick = {
+                                    endText = playheadSeconds.toLong().coerceAtMost(durationMs / 1000L).toString()
+                                    message = "Timeline से clip का end point सेट हो गया।"
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Set Out") }
+                        }
+                        Text(
+                            "Selected range: ${startText}s — ${endText}s  •  Export limit: 90s",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         Text("Quick clip presets", style = MaterialTheme.typography.labelLarge)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
