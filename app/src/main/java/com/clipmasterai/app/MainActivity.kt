@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -37,6 +38,7 @@ import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Crop
+import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextOverlay
@@ -80,6 +82,10 @@ fun ClipMasterScreen(context: Context) {
     var outputRatio by remember { mutableStateOf("9:16") }
     var selectedSpeed by remember { mutableFloatStateOf(1f) }
     var captionText by remember { mutableStateOf("") }
+    var visualImageUri by remember { mutableStateOf<Uri?>(null) }
+    var visualImageName by remember { mutableStateOf("कोई visual image नहीं चुनी") }
+    var visualStartText by remember { mutableStateOf("2") }
+    var visualEndText by remember { mutableStateOf("7") }
 
     var selectedLanguage by remember {
         mutableStateOf(SpeechModelManager.Language.HINDI)
@@ -94,6 +100,14 @@ fun ClipMasterScreen(context: Context) {
     var creatorTags by remember { mutableStateOf("") }
 
     val scope = rememberCoroutineScope()
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            visualImageUri = uri
+            visualImageName = uri.lastPathSegment ?: "Selected image"
+            message = "Visual image जुड़ गई। Export से पहले समय सेट करें।"
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -444,7 +458,10 @@ fun ClipMasterScreen(context: Context) {
                                                 crop,
                                                 selectedSpeed,
                                                 outputRatio,
-                                                captionText
+                                                captionText,
+                                                visualImageUri,
+                                                (visualStartText.toLongOrNull() ?: 0L) * 1000L,
+                                                (visualEndText.toLongOrNull() ?: 0L) * 1000L
                                             ) { saved ->
                                                 busy = false
                                                 message = if (saved)
@@ -464,6 +481,25 @@ fun ClipMasterScreen(context: Context) {
                         ) {
                             Text("क्लिप एक्सपोर्ट करें")
                         }
+                    }
+                }
+
+                Card {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("AI Visual Storytelling • Image Pop-up", style = MaterialTheme.typography.titleLarge)
+                        Text("अपनी gallery से एक relevant तस्वीर चुनें। यह चुने हुए समय पर video में smooth pop-up visual की तरह आएगी।", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = { imagePicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
+                            Text("📸 Visual Image चुनें")
+                        }
+                        Text(visualImageName, style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(value = visualStartText, onValueChange = { visualStartText = it.filter(Char::isDigit) }, label = { Text("दिखे शुरू (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
+                            OutlinedTextField(value = visualEndText, onValueChange = { visualEndText = it.filter(Char::isDigit) }, label = { Text("गायब (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
+                        }
+                        Text("समय चुनी हुई clip के शुरू से गिना जाएगा। अभी एक image overlay उपलब्ध है; automatic object matching और B-roll अगली stages में आएँगे।", style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
@@ -781,6 +817,36 @@ private data class Quadruple<A, B, C, D>(
     val first: A, val second: B, val third: C, val fourth: D
 )
 
+
+@UnstableApi
+private class TimedImageOverlay(
+    private val image: Bitmap,
+    private val startUs: Long,
+    private val endUs: Long
+) : BitmapOverlay() {
+    private val empty = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+    override fun getBitmap(presentationTimeUs: Long): Bitmap =
+        if (presentationTimeUs in startUs..endUs) image else empty
+
+    override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.common.OverlaySettings {
+        val progress = ((presentationTimeUs - startUs).toFloat() / 450_000f).coerceIn(0f, 1f)
+        val remaining = ((endUs - presentationTimeUs).toFloat() / 250_000f).coerceIn(0f, 1f)
+        val scale = 0.38f + 0.07f * progress
+        return StaticOverlaySettings.Builder()
+            .setScale(scale, scale)
+            .setBackgroundFrameAnchor(0f, 0.42f)
+            .setOverlayFrameAnchor(0f, 0f)
+            .setAlphaScale(minOf(progress, remaining).coerceIn(0f, 1f))
+            .build()
+    }
+
+    override fun release() {
+        super.release()
+        if (!image.isRecycled) image.recycle()
+        if (!empty.isRecycled) empty.recycle()
+    }
+}
+
 private fun detectFaceCrop(
     context: Context,
     uri: Uri,
@@ -896,7 +962,10 @@ private fun exportClip(
     speed: Float,
     outputRatio: String,
     captionText: String,
-    onDone: (Boolean) -> Unit
+    visualImageUri: Uri?,
+    visualStartMs: Long,
+    visualEndMs: Long
+    ,onDone: (Boolean) -> Unit
 ) {
     val output = File(
         context.cacheDir,
@@ -918,6 +987,20 @@ private fun exportClip(
     if (outputRatio != "Original") {
         val outputHeight = if (outputRatio == "1:1") 1080 else 1920
         videoEffects.add(Presentation.createForWidthAndHeight(1080, outputHeight, Presentation.LAYOUT_SCALE_TO_FIT))
+    }
+    if (visualImageUri != null && visualEndMs > visualStartMs) {
+        try {
+            val decoded = context.contentResolver.openInputStream(visualImageUri)?.use { BitmapFactory.decodeStream(it) }
+            if (decoded != null) {
+                val maxSide = 720
+                val ratio = minOf(1f, maxSide.toFloat() / maxOf(decoded.width, decoded.height))
+                val image = Bitmap.createScaledBitmap(decoded, (decoded.width * ratio).toInt().coerceAtLeast(1), (decoded.height * ratio).toInt().coerceAtLeast(1), true)
+                if (image !== decoded) decoded.recycle()
+                val overlayStartUs = ((visualStartMs - startMs).coerceAtLeast(0L) * 1000L / speed).toLong()
+                val overlayEndUs = ((visualEndMs - startMs).coerceAtLeast(0L) * 1000L / speed).toLong()
+                if (overlayEndUs > overlayStartUs) videoEffects.add(OverlayEffect(listOf(TimedImageOverlay(image, overlayStartUs, overlayEndUs))))
+            }
+        } catch (_: Exception) { }
     }
     if (captionText.isNotBlank()) {
         val styledCaption = SpannableString(captionText.trim())
