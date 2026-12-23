@@ -209,7 +209,7 @@ fun ClipMasterScreen(context: Context) {
                             Column {
                                 Text("AI Auto Crop — 9:16")
                                 Text(
-                                    "चेहरा पहचानकर क्रॉप की जगह चुनेगा",
+                                    "वीडियो के कई हिस्सों में चेहरा देखकर 9:16 क्रॉप चुनेगा",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
@@ -284,7 +284,8 @@ fun ClipMasterScreen(context: Context) {
                                                     detectFaceCrop(
                                                         context,
                                                         videoUri!!,
-                                                        start * 1000
+                                                        start * 1000,
+                                                        end * 1000
                                                     )
                                                 }
                                             } else {
@@ -516,60 +517,104 @@ val result = withContext(Dispatchers.IO) {
 private fun detectFaceCrop(
     context: Context,
     uri: Uri,
-    startMs: Long
-): Crop? {
+    startMs: Long,
+    endMs: Long
+): Crop {
     val retriever = MediaMetadataRetriever()
     try {
         retriever.setDataSource(context, uri)
-        val bitmap = retriever.getFrameAtTime(
-            startMs * 1000,
-            MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-        ) ?: return null
+        val options = FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+            .build()
+        val detector = FaceDetection.getClient(options)
+
+        val centersX = mutableListOf<Float>()
+        val centersY = mutableListOf<Float>()
+        var frameWidth = 0
+        var frameHeight = 0
 
         try {
-            val options = FaceDetectorOptions.Builder()
-                .setPerformanceMode(
-                    FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE
-                )
-                .build()
+            // Sample several points across the selected clip so one opening
+            // frame does not decide the crop for the entire video.
+            for (i in 0 until 7) {
+                val sampleMs = startMs +
+                    ((endMs - startMs).coerceAtLeast(0L) * i / 6L)
+                val bitmap = retriever.getFrameAtTime(
+                    sampleMs * 1000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST
+                ) ?: continue
 
-            val detector = FaceDetection.getClient(options)
-            try {
-                val image = InputImage.fromBitmap(bitmap, 0)
-                val faces = Tasks.await(detector.process(image))
-                val face = faces.maxByOrNull {
-                    it.boundingBox.width() * it.boundingBox.height()
-                } ?: return null
-
-                val w = bitmap.width.toFloat()
-                val h = bitmap.height.toFloat()
-                val ratio = 9f / 16f
-                val sourceRatio = w / h
-
-                if (sourceRatio > ratio) {
-                    val half = ratio / sourceRatio
-                    val center = face.boundingBox.centerX() / w * 2f - 1f
-                    val left = (center - half)
-                        .coerceIn(-1f, 1f - 2f * half)
-                    return Crop(left, left + 2f * half, -1f, 1f)
+                try {
+                    frameWidth = bitmap.width
+                    frameHeight = bitmap.height
+                    val faces = Tasks.await(
+                        detector.process(InputImage.fromBitmap(bitmap, 0))
+                    )
+                    val face = faces.maxByOrNull {
+                        it.boundingBox.width() * it.boundingBox.height()
+                    }
+                    if (face != null) {
+                        centersX.add(
+                            (face.boundingBox.centerX().toFloat() / bitmap.width)
+                                .coerceIn(0f, 1f)
+                        )
+                        centersY.add(
+                            (face.boundingBox.centerY().toFloat() / bitmap.height)
+                                .coerceIn(0f, 1f)
+                        )
+                    }
+                } finally {
+                    bitmap.recycle()
                 }
-
-                if (sourceRatio < ratio) {
-                    val half = sourceRatio / ratio
-                    val center = 1f -
-                        face.boundingBox.centerY() / h * 2f
-                    val bottom = (center - half)
-                        .coerceIn(-1f, 1f - 2f * half)
-                    return Crop(-1f, 1f, bottom, bottom + 2f * half)
-                }
-
-                return null
-            } finally {
-                detector.close()
             }
         } finally {
-            bitmap.recycle()
+            detector.close()
         }
+
+        // If no face is found, use the center. Still apply a real 9:16 output.
+        if (frameWidth <= 0 || frameHeight <= 0) {
+            val probe = retriever.getFrameAtTime(
+                startMs * 1000L,
+                MediaMetadataRetriever.OPTION_CLOSEST
+            )
+            if (probe != null) {
+                frameWidth = probe.width
+                frameHeight = probe.height
+                probe.recycle()
+            }
+        }
+        if (frameWidth <= 0 || frameHeight <= 0) {
+            return Crop(-1f, 1f, -1f, 1f)
+        }
+
+        fun median(values: List<Float>): Float {
+            if (values.isEmpty()) return 0.5f
+            val sorted = values.sorted()
+            return sorted[sorted.size / 2]
+        }
+
+        val centerX = median(centersX)
+        val centerY = median(centersY)
+        val sourceRatio = frameWidth.toFloat() / frameHeight.toFloat()
+        val targetRatio = 9f / 16f
+
+        if (sourceRatio > targetRatio) {
+            val halfWidth = targetRatio / sourceRatio
+            val center = centerX * 2f - 1f
+            val left = (center - halfWidth)
+                .coerceIn(-1f, 1f - 2f * halfWidth)
+            return Crop(left, left + 2f * halfWidth, -1f, 1f)
+        }
+
+        if (sourceRatio < targetRatio) {
+            val halfHeight = sourceRatio / targetRatio
+            val center = 1f - centerY * 2f
+            val bottom = (center - halfHeight)
+                .coerceIn(-1f, 1f - 2f * halfHeight)
+            return Crop(-1f, 1f, bottom, bottom + 2f * halfHeight)
+        }
+
+        return Crop(-1f, 1f, -1f, 1f)
     } finally {
         retriever.release()
     }
