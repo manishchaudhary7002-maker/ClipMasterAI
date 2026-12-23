@@ -86,6 +86,8 @@ fun ClipMasterScreen(context: Context) {
     var visualImageName by remember { mutableStateOf("कोई visual image नहीं चुनी") }
     var visualStartText by remember { mutableStateOf("2") }
     var visualEndText by remember { mutableStateOf("7") }
+    var autoWordCaptions by remember { mutableStateOf(true) }
+
 
     var selectedLanguage by remember {
         mutableStateOf(SpeechModelManager.Language.HINDI)
@@ -450,6 +452,20 @@ fun ClipMasterScreen(context: Context) {
                                                 }
                                             } else null
 
+                                            val timedWordsJson = if (autoWordCaptions && modelReady) {
+                                                val captionAudio = File(context.cacheDir, "clipmaster_caption_audio.pcm")
+                                                try {
+                                                    withContext(Dispatchers.IO) {
+                                                        AudioExtractor.extractClipAudio(context, videoUri!!, start * 1000, end * 1000, captionAudio)
+                                                        val recognizer = SpeechRecognizerHelper(context)
+                                                        try {
+                                                            recognizer.loadModel(SpeechModelManager.modelPath(context, selectedLanguage))
+                                                            recognizer.recognize(captionAudio)
+                                                        } finally { recognizer.close() }
+                                                    }
+                                                } finally { captionAudio.delete() }
+                                            } else null
+
                                             exportClip(
                                                 context,
                                                 videoUri!!,
@@ -461,7 +477,8 @@ fun ClipMasterScreen(context: Context) {
                                                 captionText,
                                                 visualImageUri,
                                                 (visualStartText.toLongOrNull() ?: 0L) * 1000L,
-                                                (visualEndText.toLongOrNull() ?: 0L) * 1000L
+                                                (visualEndText.toLongOrNull() ?: 0L) * 1000L,
+                                                timedWordsJson
                                             ) { saved ->
                                                 busy = false
                                                 message = if (saved)
@@ -508,6 +525,14 @@ fun ClipMasterScreen(context: Context) {
                         Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        Text("Animated Roman Hindi Captions", style = MaterialTheme.typography.titleLarge)
+                        Text("हिंदी आवाज़ के शब्द English अक्षरों में, बोलने के समय के साथ एक-एक करके रंगीन highlight होंगे।", style = MaterialTheme.typography.bodySmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = autoWordCaptions, onCheckedChange = { autoWordCaptions = it })
+                            Text("Export के समय auto word-sync captions")
+                        }
+                        Text("इसके लिए चुनी हुई भाषा का Vosk model डाउनलोड होना चाहिए।", style = MaterialTheme.typography.bodySmall)
+                        HorizontalDivider()
                         Text("Premium Caption Overlay", style = MaterialTheme.typography.titleLarge)
                         Text("अपना छोटा कैप्शन लिखें; यह पूरी क्लिप पर नीचे स्टाइल में दिखेगा।", style = MaterialTheme.typography.bodySmall)
                         OutlinedTextField(
@@ -964,8 +989,9 @@ private fun exportClip(
     captionText: String,
     visualImageUri: Uri?,
     visualStartMs: Long,
-    visualEndMs: Long
-    ,onDone: (Boolean) -> Unit
+    visualEndMs: Long,
+    timedWordsJson: String?,
+    onDone: (Boolean) -> Unit
 ) {
     val output = File(
         context.cacheDir,
@@ -1000,6 +1026,11 @@ private fun exportClip(
                 val overlayEndUs = (visualEndMs.coerceAtLeast(0L) * 1000L / speed).toLong()
                 if (overlayEndUs > overlayStartUs) videoEffects.add(OverlayEffect(listOf(TimedImageOverlay(image, overlayStartUs, overlayEndUs))))
             }
+        } catch (_: Exception) { }
+    }
+    if (!timedWordsJson.isNullOrBlank()) {
+        try {
+            videoEffects.add(OverlayEffect(listOf(TimedRomanHindiWordOverlay(timedWordsJson, speed))))
         } catch (_: Exception) { }
     }
     if (captionText.isNotBlank()) {
@@ -1098,3 +1129,95 @@ private fun exportClip(
     }
 }
 
+
+
+@UnstableApi
+private class TimedRomanHindiWordOverlay(
+    json: String,
+    private val speed: Float
+) : BitmapOverlay() {
+    private data class Word(val start: Double, val end: Double, val text: String)
+    private val words = try {
+        val arr = JSONObject(json).optJSONArray("result")
+        if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { i ->
+            val item = arr.optJSONObject(i) ?: return@mapNotNull null
+            val s = item.optDouble("start", -1.0)
+            val e = item.optDouble("end", -1.0)
+            val w = item.optString("word", "").trim()
+            if (s < 0 || e <= s || w.isBlank()) null else Word(s, e, romanizeHindi(w))
+        }
+    } catch (_: Exception) { emptyList() }
+    private val bitmap = Bitmap.createBitmap(1080, 190, Bitmap.Config.ARGB_8888)
+    private val canvas = android.graphics.Canvas(bitmap)
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = android.graphics.Paint.Align.CENTER
+        textSize = 72f
+        typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+        setShadowLayer(5f, 0f, 3f, Color.BLACK)
+    }
+
+    override fun getBitmap(presentationTimeUs: Long): Bitmap {
+        canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+        val seconds = presentationTimeUs / 1_000_000.0 * speed
+        val word = words.firstOrNull { seconds >= it.start && seconds <= it.end }
+        if (word != null && word.text.isNotBlank()) {
+            val pulse = 1f + (0.06f * (1f - ((seconds - word.start) / (word.end - word.start).coerceAtLeast(0.01)).toFloat()))
+            canvas.save()
+            canvas.scale(pulse, pulse, 540f, 100f)
+            paint.style = android.graphics.Paint.Style.STROKE
+            paint.strokeWidth = 14f
+            paint.color = Color.BLACK
+            canvas.drawText(word.text, 540f, 125f, paint)
+            paint.style = android.graphics.Paint.Style.FILL
+            paint.color = Color.rgb(255, 220, 45)
+            canvas.drawText(word.text, 540f, 125f, paint)
+            canvas.restore()
+        }
+        return bitmap
+    }
+
+    override fun getOverlaySettings(presentationTimeUs: Long): androidx.media3.common.OverlaySettings =
+        StaticOverlaySettings.Builder()
+            .setBackgroundFrameAnchor(0f, -0.62f)
+            .setOverlayFrameAnchor(0f, 0f)
+            .setScale(0.9f, 0.9f)
+            .build()
+
+    override fun release() {
+        super.release()
+        if (!bitmap.isRecycled) bitmap.recycle()
+    }
+}
+
+private fun romanizeHindi(input: String): String {
+    val consonants = mapOf(
+        'क' to "k", 'ख' to "kh", 'ग' to "g", 'घ' to "gh", 'ङ' to "ng",
+        'च' to "ch", 'छ' to "chh", 'ज' to "j", 'झ' to "jh", 'ञ' to "ny",
+        'ट' to "t", 'ठ' to "th", 'ड' to "d", 'ढ' to "dh", 'ण' to "n",
+        'त' to "t", 'थ' to "th", 'द' to "d", 'ध' to "dh", 'न' to "n",
+        'प' to "p", 'फ' to "ph", 'ब' to "b", 'भ' to "bh", 'म' to "m",
+        'य' to "y", 'र' to "r", 'ल' to "l", 'व' to "v", 'श' to "sh",
+        'ष' to "sh", 'स' to "s", 'ह' to "h", 'क़' to "q", 'ख़' to "kh",
+        'ज़' to "z", 'ड़' to "r", 'ढ़' to "rh", 'फ़' to "f"
+    )
+    val marks = mapOf('ा' to "a", 'ि' to "i", 'ी' to "i", 'ु' to "u", 'ू' to "u", 'ृ' to "ri", 'े' to "e", 'ै' to "ai", 'ो' to "o", 'ौ' to "au", 'ं' to "n", 'ँ' to "n", 'ः' to "h")
+    val vowels = mapOf('अ' to "a", 'आ' to "a", 'इ' to "i", 'ई' to "i", 'उ' to "u", 'ऊ' to "u", 'ऋ' to "ri", 'ए' to "e", 'ऐ' to "ai", 'ओ' to "o", 'औ' to "au")
+    val out = StringBuilder()
+    var i = 0
+    while (i < input.length) {
+        val ch = input[i]
+        val base = consonants[ch]
+        if (base != null) {
+            out.append(base)
+            val next = input.getOrNull(i + 1)
+            when {
+                next == '्' -> i++
+                next != null && marks.containsKey(next) -> { out.append(marks[next]); i++ }
+                else -> out.append('a')
+            }
+        } else if (vowels.containsKey(ch)) out.append(vowels[ch])
+        else if (ch != '़' && ch != '्') out.append(ch)
+        i++
+    }
+    return out.toString().replace("aa", "a")
+}
