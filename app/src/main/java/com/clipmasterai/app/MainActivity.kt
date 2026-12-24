@@ -152,6 +152,7 @@ fun ClipMasterScreen(context: Context) {
     var selectedZoom by remember { mutableStateOf("Off") }
     var selectedBlur by remember { mutableStateOf("Off") }
     var includeWatermark by remember { mutableStateOf(true) }
+    var watermarkText by remember { mutableStateOf("MANISH SWM") }
     var captionText by remember { mutableStateOf("") }
     var visualImageUri by remember { mutableStateOf<Uri?>(null) }
     var visualImageName by remember { mutableStateOf("कोई visual image नहीं चुनी") }
@@ -456,7 +457,15 @@ fun ClipMasterScreen(context: Context) {
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text("CREATOR WATERMARK", style = MaterialTheme.typography.titleMedium)
-                        Text("Export की गई वीडियो पर MANISH SWM नाम दिखाएँ।", style = MaterialTheme.typography.bodySmall)
+                        Text("Export की गई वीडियो पर अपना creator नाम दिखाएँ।", style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(
+                            value = watermarkText,
+                            onValueChange = { watermarkText = it.take(24) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Watermark नाम") },
+                            singleLine = true,
+                            enabled = includeWatermark
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -820,6 +829,7 @@ fun ClipMasterScreen(context: Context) {
                                                 selectedZoom,
                                                 selectedBlur,
                                                 includeWatermark,
+                                                watermarkText,
                                                 captionText,
                                                 visualImageUri,
                                                 (visualStartText.toLongOrNull() ?: 0L) * 1000L,
@@ -1627,6 +1637,7 @@ private fun exportClip(
     selectedZoom: String,
     selectedBlur: String,
     includeWatermark: Boolean,
+    watermarkText: String,
     captionText: String,
     visualImageUri: Uri?,
     visualStartMs: Long,
@@ -1688,8 +1699,8 @@ private fun exportClip(
         "Soft" -> videoEffects.add(GaussianBlur(4f))
         "Strong" -> videoEffects.add(GaussianBlur(8f))
     }
-    if (includeWatermark) {
-        val watermark = SpannableString("MANISH SWM")
+    if (includeWatermark && watermarkText.isNotBlank()) {
+        val watermark = SpannableString(watermarkText.trim())
         watermark.setSpan(ForegroundColorSpan(Color.WHITE), 0, watermark.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         watermark.setSpan(BackgroundColorSpan(Color.argb(150, 12, 12, 24)), 0, watermark.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         watermark.setSpan(StyleSpan(Typeface.BOLD), 0, watermark.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
