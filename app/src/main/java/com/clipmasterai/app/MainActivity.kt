@@ -659,10 +659,16 @@ fun ClipMasterScreen(context: Context) {
                                         val clipStart = startText.toLongOrNull() ?: 0L
                                         val clipLength = ((endText.toLongOrNull() ?: 30L) - clipStart).coerceAtLeast(1L)
                                         var scenes: List<SemanticSceneClient.Scene> = emptyList()
+                                        var cloudFallbackReason = ""
                                         if (semanticEndpoint.isNotBlank()) {
                                             message = "Cloud AI scenes analyze kar raha hai…"
-                                            scenes = withContext(Dispatchers.IO) {
-                                                SemanticSceneClient.analyze(semanticEndpoint.trim(), transcript, speechWordsJson, clipLength.toDouble(), clipStart.toDouble())
+                                            scenes = try {
+                                                withContext(Dispatchers.IO) {
+                                                    SemanticSceneClient.analyze(semanticEndpoint.trim(), transcript, speechWordsJson, clipLength.toDouble(), clipStart.toDouble())
+                                                }
+                                            } catch (cloudError: Exception) {
+                                                cloudFallbackReason = cloudError.message ?: "Cloud AI unavailable"
+                                                emptyList()
                                             }
                                         }
                                         val useCloud = scenes.isNotEmpty()
@@ -695,7 +701,13 @@ fun ClipMasterScreen(context: Context) {
                                                 brollEndText = (t2?.second ?: minOf(13L, clipLength)).toString()
                                             }
                                             val count = found.count { it != null }
-                                            message = if (count > 0) count.toString() + " relevant images " + (if (useCloud) "Cloud Semantic AI" else "local fallback") + " se timeline par add ho gayi." else "Images nahi mil paayi. Internet connection check karein."
+                                            message = if (count > 0) {
+                                                count.toString() + " relevant images " + (if (useCloud) "Cloud Semantic AI" else "local fallback") + " se timeline par add ho gayi." +
+                                                    (if (!useCloud && cloudFallbackReason.isNotBlank()) " (Cloud AI unavailable: $cloudFallbackReason)" else "")
+                                            } else {
+                                                "Images nahi mil paayi. Internet connection check karein." +
+                                                    (if (cloudFallbackReason.isNotBlank()) " Cloud AI: $cloudFallbackReason" else "")
+                                            }
                                         }
                                     } catch (error: Exception) {
                                         message = "Auto images mein problem: " + (error.message ?: "unknown error")
