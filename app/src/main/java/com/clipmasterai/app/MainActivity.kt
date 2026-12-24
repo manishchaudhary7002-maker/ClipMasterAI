@@ -46,6 +46,7 @@ import androidx.media3.common.audio.ToInt16PcmAudioProcessor
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Crop
+import androidx.media3.effect.GaussianBlur
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.StaticOverlaySettings
@@ -149,6 +150,7 @@ fun ClipMasterScreen(context: Context) {
     var selectedSpeed by remember { mutableFloatStateOf(1f) }
     var selectedFilter by remember { mutableStateOf("Original") }
     var selectedZoom by remember { mutableStateOf("Off") }
+    var selectedBlur by remember { mutableStateOf("Off") }
     var captionText by remember { mutableStateOf("") }
     var visualImageUri by remember { mutableStateOf<Uri?>(null) }
     var visualImageName by remember { mutableStateOf("कोई visual image नहीं चुनी") }
@@ -441,6 +443,28 @@ fun ClipMasterScreen(context: Context) {
                                     Button(onClick = { selectedZoom = zoom }, modifier = Modifier.weight(1f)) { Text(zoom) }
                                 } else {
                                     OutlinedButton(onClick = { selectedZoom = zoom; message = "$zoom zoom चुना गया।" }, modifier = Modifier.weight(1f)) { Text(zoom) }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Card {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("✨ SOFT FOCUS BLUR", style = MaterialTheme.typography.titleMedium)
+                        Text("यह effect पूरी चुनी हुई clip पर लगेगा। Blur बढ़ाने से export में समय और फोन की processing बढ़ सकती है।", style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("Off", "Soft", "Strong").forEach { blur ->
+                                if (selectedBlur == blur) {
+                                    Button(onClick = { selectedBlur = blur }, modifier = Modifier.weight(1f)) { Text(blur) }
+                                } else {
+                                    OutlinedButton(onClick = { selectedBlur = blur; message = "$blur blur चुना गया।" }, modifier = Modifier.weight(1f)) { Text(blur) }
                                 }
                             }
                         }
@@ -775,6 +799,7 @@ fun ClipMasterScreen(context: Context) {
                                                 outputRatio,
                                                 selectedFilter,
                                                 selectedZoom,
+                                                selectedBlur,
                                                 captionText,
                                                 visualImageUri,
                                                 (visualStartText.toLongOrNull() ?: 0L) * 1000L,
@@ -1580,6 +1605,7 @@ private fun exportClip(
     outputRatio: String,
     selectedFilter: String,
     selectedZoom: String,
+    selectedBlur: String,
     captionText: String,
     visualImageUri: Uri?,
     visualStartMs: Long,
@@ -1636,6 +1662,10 @@ private fun exportClip(
     }
     if (zoomScale > 1f) {
         videoEffects.add(ScaleAndRotateTransformation.Builder().setScale(zoomScale, zoomScale).build())
+    }
+    when (selectedBlur) {
+        "Soft" -> videoEffects.add(GaussianBlur(4f))
+        "Strong" -> videoEffects.add(GaussianBlur(8f))
     }
     if (captionText.isNotBlank()) {
         val styledCaption = SpannableString(captionText.trim())
