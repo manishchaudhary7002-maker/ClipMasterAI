@@ -94,7 +94,7 @@ Create distinct scenes only where the meaning changes. No filler scenes.`;
 
       const raw = result?.response;
       if (!raw) return json({ error: "AI returned an empty response." }, 502);
-      const parsed = JSON.parse(raw);
+      const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
       if (!parsed || !Array.isArray(parsed.scenes)) {
         return json({ error: "AI response did not contain scenes." }, 502);
       }
