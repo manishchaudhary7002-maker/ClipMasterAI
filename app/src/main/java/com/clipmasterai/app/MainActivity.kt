@@ -51,6 +51,7 @@ import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextOverlay
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.RgbFilter
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -147,6 +148,7 @@ fun ClipMasterScreen(context: Context) {
     var outputRatio by remember { mutableStateOf("9:16") }
     var selectedSpeed by remember { mutableFloatStateOf(1f) }
     var selectedFilter by remember { mutableStateOf("Original") }
+    var selectedZoom by remember { mutableStateOf("Off") }
     var captionText by remember { mutableStateOf("") }
     var visualImageUri by remember { mutableStateOf<Uri?>(null) }
     var visualImageName by remember { mutableStateOf("कोई visual image नहीं चुनी") }
@@ -417,6 +419,28 @@ fun ClipMasterScreen(context: Context) {
                                     Button(onClick = { selectedFilter = filter }, modifier = Modifier.weight(1f)) { Text(filter) }
                                 } else {
                                     OutlinedButton(onClick = { selectedFilter = filter; message = "$filter filter चुना गया।" }, modifier = Modifier.weight(1f)) { Text(filter) }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Card {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("🎬 CINEMATIC ZOOM", style = MaterialTheme.typography.titleMedium)
+                        Text("Export में हल्का zoom effect लागू होगा। ज्यादा zoom से किनारे कट सकते हैं।", style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("Off", "1.1x", "1.2x").forEach { zoom ->
+                                if (selectedZoom == zoom) {
+                                    Button(onClick = { selectedZoom = zoom }, modifier = Modifier.weight(1f)) { Text(zoom) }
+                                } else {
+                                    OutlinedButton(onClick = { selectedZoom = zoom; message = "$zoom zoom चुना गया।" }, modifier = Modifier.weight(1f)) { Text(zoom) }
                                 }
                             }
                         }
@@ -1602,6 +1626,14 @@ private fun exportClip(
     when (selectedFilter) {
         "B&W" -> videoEffects.add(RgbFilter.createGrayscaleFilter())
         "Negative" -> videoEffects.add(RgbFilter.createInvertedFilter())
+    }
+    val zoomScale = when (selectedZoom) {
+        "1.1x" -> 1.1f
+        "1.2x" -> 1.2f
+        else -> 1f
+    }
+    if (zoomScale > 1f) {
+        videoEffects.add(ScaleAndRotateTransformation.Builder().setScale(zoomScale, zoomScale).build())
     }
     if (captionText.isNotBlank()) {
         val styledCaption = SpannableString(captionText.trim())
