@@ -100,6 +100,7 @@ fun ClipMasterScreen(context: Context) {
     var brollImageName by remember { mutableStateOf("कोई दूसरा B-roll नहीं चुना") }
     var brollStartText by remember { mutableStateOf("8") }
     var brollEndText by remember { mutableStateOf("13") }
+    val visualIdeas = remember(transcript) { suggestVisualSearchTerms(transcript) }
     var autoWordCaptions by remember { mutableStateOf(true) }
     var captionStyle by remember { mutableStateOf("Yellow Pop") }
     var musicUri by remember { mutableStateOf<Uri?>(null) }
@@ -658,6 +659,24 @@ fun ClipMasterScreen(context: Context) {
                             OutlinedTextField(value = visualEndText, onValueChange = { visualEndText = it.filter(Char::isDigit) }, label = { Text("गायब (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
                         }
                         Text("समय चुनी हुई clip के शुरू से गिना जाएगा। दोनों visuals अलग-अलग समय पर दिख सकते हैं।", style = MaterialTheme.typography.bodySmall)
+                        if (visualIdeas.isNotEmpty()) {
+                            Divider()
+                            Text("🤖 Speech-based Visual Ideas", style = MaterialTheme.typography.titleMedium)
+                            Text("पहचाने गए शब्दों के आधार पर ये supporting visuals सुझाए गए हैं। तस्वीर आपको Gallery से चुननी होगी।", style = MaterialTheme.typography.bodySmall)
+                            visualIdeas.forEach { idea ->
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(idea.first, style = MaterialTheme.typography.bodyMedium)
+                                        Text("Search: ${idea.second}", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    TextButton(onClick = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Visual search idea", idea.second))
+                                        message = "Visual search phrase कॉपी हो गया।"
+                                    }) { Text("Copy") }
+                                }
+                            }
+                        }
                         Divider()
                         Text("🎬 दूसरा B-roll / Supporting Visual", style = MaterialTheme.typography.titleMedium)
                         OutlinedButton(onClick = { brollPicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) { Text("दूसरी तस्वीर चुनें") }
@@ -991,6 +1010,24 @@ val result = withContext(Dispatchers.IO) {
     }
 }
 
+
+private fun suggestVisualSearchTerms(transcript: String): List<Pair<String, String>> {
+    val text = transcript.lowercase()
+    val rules = listOf(
+        listOf("school", "स्कूल", "विद्यालय", "पढ़ाई", "पढ़ाई") to ("School / classroom" to "students studying in classroom"),
+        listOf("खाना", "भोजन", "food", "eat", "खाया") to ("Food / cooking" to "food preparation close up"),
+        listOf("पानी", "water", "नदी", "river", "समुद्र", "समुंदर") to ("Water / nature" to "flowing river nature scenery"),
+        listOf("बारिश", "बारिस", "rain", "बादल", "cloud") to ("Rain / weather" to "rain falling cinematic scenery"),
+        listOf("घर", "मकान", "home", "house", "परिवार", "family") to ("Home / family" to "warm family home scene"),
+        listOf("पैसा", "धन", "money", "कमाई", "business", "व्यापार") to ("Money / business" to "small business working scene"),
+        listOf("मोबाइल", "फोन", "mobile", "phone", "कंप्यूटर", "computer") to ("Technology" to "smartphone technology close up"),
+        listOf("खेल", "क्रिकेट", "football", "मैच", "game", "खिलाड़ी") to ("Sports" to "sports action stadium"),
+        listOf("पेड़", "पेड़", "जंगल", "forest", "tree", "nature", "प्रकृति") to ("Nature" to "green forest nature landscape"),
+        listOf("यात्रा", "सफर", "travel", "गाड़ी", "गाड़ी", "car", "train") to ("Travel / transport" to "road trip scenic travel")
+    )
+    return rules.filter { rule -> rule.first.any { keyword -> text.contains(keyword) } }
+        .map { it.second }.distinct().take(4)
+}
 
 private fun findBestSpeechMoment(json: String, durationSeconds: Long): Pair<Long, Long>? {
     val words = try {
