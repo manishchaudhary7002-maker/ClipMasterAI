@@ -146,12 +146,12 @@ fun ClipMasterScreen(context: Context) {
     var message by remember { mutableStateOf("अपनी वीडियो चुनें।") }
     var busy by remember { mutableStateOf(false) }
 
-    var outputRatio by remember { mutableStateOf("9:16") }
-    var selectedSpeed by remember { mutableFloatStateOf(1f) }
-    var selectedFilter by remember { mutableStateOf("Original") }
-    var selectedZoom by remember { mutableStateOf("Off") }
-    var selectedBlur by remember { mutableStateOf("Off") }
     val creatorPrefs = remember { context.getSharedPreferences("clipmaster_settings", Context.MODE_PRIVATE) }
+    var outputRatio by remember { mutableStateOf(creatorPrefs.getString("output_ratio", "9:16") ?: "9:16") }
+    var selectedSpeed by remember { mutableFloatStateOf(creatorPrefs.getFloat("selected_speed", 1f)) }
+    var selectedFilter by remember { mutableStateOf(creatorPrefs.getString("selected_filter", "Original") ?: "Original") }
+    var selectedZoom by remember { mutableStateOf(creatorPrefs.getString("selected_zoom", "Off") ?: "Off") }
+    var selectedBlur by remember { mutableStateOf(creatorPrefs.getString("selected_blur", "Off") ?: "Off") }
     var includeWatermark by remember { mutableStateOf(creatorPrefs.getBoolean("include_watermark", true)) }
     var watermarkText by remember { mutableStateOf(creatorPrefs.getString("watermark_text", "MANISH SWM") ?: "MANISH SWM") }
     var captionText by remember { mutableStateOf("") }
@@ -164,7 +164,7 @@ fun ClipMasterScreen(context: Context) {
     var brollStartText by remember { mutableStateOf("8") }
     var brollEndText by remember { mutableStateOf("13") }
     var autoWordCaptions by remember { mutableStateOf(true) }
-    var captionStyle by remember { mutableStateOf("Yellow Pop") }
+    var captionStyle by remember { mutableStateOf(creatorPrefs.getString("caption_style", "Yellow Pop") ?: "Yellow Pop") }
     var musicUri by remember { mutableStateOf<Uri?>(null) }
     var musicName by remember { mutableStateOf("कोई background music नहीं चुना") }
     var originalAudioVolume by remember { mutableFloatStateOf(1f) }
@@ -174,6 +174,13 @@ fun ClipMasterScreen(context: Context) {
     var voiceoverVolume by remember { mutableFloatStateOf(1f) }
     var fadeInSeconds by remember { mutableFloatStateOf(1f) }
     var fadeOutSeconds by remember { mutableFloatStateOf(1f) }
+
+    LaunchedEffect(outputRatio) { creatorPrefs.edit().putString("output_ratio", outputRatio).apply() }
+    LaunchedEffect(selectedSpeed) { creatorPrefs.edit().putFloat("selected_speed", selectedSpeed).apply() }
+    LaunchedEffect(selectedFilter) { creatorPrefs.edit().putString("selected_filter", selectedFilter).apply() }
+    LaunchedEffect(selectedZoom) { creatorPrefs.edit().putString("selected_zoom", selectedZoom).apply() }
+    LaunchedEffect(selectedBlur) { creatorPrefs.edit().putString("selected_blur", selectedBlur).apply() }
+    LaunchedEffect(captionStyle) { creatorPrefs.edit().putString("caption_style", captionStyle).apply() }
     var isRecordingVoiceover by remember { mutableStateOf(false) }
     var voiceRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
 
