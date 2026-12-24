@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.common.audio.GainProcessor
+import androidx.media3.common.audio.ToInt16PcmAudioProcessor
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Crop
@@ -45,6 +47,8 @@ import androidx.media3.effect.TextOverlay
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbFilter
 import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Composition
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
@@ -91,6 +95,10 @@ fun ClipMasterScreen(context: Context) {
     var visualEndText by remember { mutableStateOf("7") }
     var autoWordCaptions by remember { mutableStateOf(true) }
     var captionStyle by remember { mutableStateOf("Yellow Pop") }
+    var musicUri by remember { mutableStateOf<Uri?>(null) }
+    var musicName by remember { mutableStateOf("कोई background music नहीं चुना") }
+    var originalAudioVolume by remember { mutableFloatStateOf(1f) }
+    var musicVolume by remember { mutableFloatStateOf(0.35f) }
 
 
     var selectedLanguage by remember {
@@ -106,6 +114,17 @@ fun ClipMasterScreen(context: Context) {
     var creatorTags by remember { mutableStateOf("") }
 
     val scope = rememberCoroutineScope()
+
+    val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {}
+            musicUri = uri
+            musicName = uri.lastPathSegment ?: "Selected audio"
+            message = "Background music जुड़ गया। Export पर mix होगा।"
+        }
+    }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -542,7 +561,10 @@ fun ClipMasterScreen(context: Context) {
                                                 (visualStartText.toLongOrNull() ?: 0L) * 1000L,
                                                 (visualEndText.toLongOrNull() ?: 0L) * 1000L,
                                                 timedWordsJson,
-                                                captionStyle
+                                                captionStyle,
+                                                musicUri,
+                                                originalAudioVolume,
+                                                musicVolume
                                             ) { saved ->
                                                 busy = false
                                                 message = if (saved)
@@ -581,6 +603,30 @@ fun ClipMasterScreen(context: Context) {
                             OutlinedTextField(value = visualEndText, onValueChange = { visualEndText = it.filter(Char::isDigit) }, label = { Text("गायब (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
                         }
                         Text("समय चुनी हुई clip के शुरू से गिना जाएगा। अभी एक image overlay उपलब्ध है; automatic object matching और B-roll अगली stages में आएँगे।", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
+                Card {
+                    Column(
+                        Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("🎧 AUDIO STUDIO", style = MaterialTheme.typography.titleLarge)
+                        Text("Gallery से music जोड़ें और दोनों audio tracks का volume export से पहले balance करें।", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = { musicPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("🎵 Background Music चुनें")
+                        }
+                        Text(musicName, style = MaterialTheme.typography.bodySmall)
+                        if (musicUri != null) {
+                            OutlinedButton(onClick = { musicUri = null; musicName = "कोई background music नहीं चुना" }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Music हटाएँ")
+                            }
+                        }
+                        Text("Original video audio: ${(originalAudioVolume * 100).toInt()}%")
+                        Slider(value = originalAudioVolume, onValueChange = { originalAudioVolume = it }, valueRange = 0f..1f)
+                        Text("Background music: ${(musicVolume * 100).toInt()}%")
+                        Slider(value = musicVolume, onValueChange = { musicVolume = it }, valueRange = 0f..1f)
+                        Text("Music clip की अवधि तक loop होगा। Fade controls अगली audio update में जोड़े जाएँगे।", style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
@@ -1067,6 +1113,9 @@ private fun exportClip(
     visualEndMs: Long,
     timedWordsJson: String?,
     captionStyle: String,
+    musicUri: Uri?,
+    originalAudioVolume: Float,
+    musicVolume: Float,
     onDone: (Boolean) -> Unit
 ) {
     val output = File(
@@ -1130,10 +1179,31 @@ private fun exportClip(
         override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
     }
 
+    val originalAudioProcessors = listOf(
+        ToInt16PcmAudioProcessor(),
+        GainProcessor(constantGainProvider(originalAudioVolume))
+    )
     val edited = EditedMediaItem.Builder(mediaItem)
         .setSpeed(speedProvider)
-        .setEffects(Effects(emptyList(), videoEffects))
+        .setEffects(Effects(originalAudioProcessors, videoEffects))
         .build()
+
+    val mainSequence = EditedMediaItemSequence.withAudioAndVideoFrom(listOf(edited))
+    val composition = if (musicUri != null) {
+        val musicEdited = EditedMediaItem.Builder(MediaItem.fromUri(musicUri))
+            .setEffects(Effects(listOf(
+                ToInt16PcmAudioProcessor(),
+                GainProcessor(constantGainProvider(musicVolume))
+            ), emptyList()))
+            .build()
+        val musicSequence = EditedMediaItemSequence.withAudioFrom(listOf(musicEdited))
+            .buildUpon()
+            .setIsLooping(true)
+            .build()
+        Composition.Builder(mainSequence, musicSequence).build()
+    } else {
+        Composition.Builder(mainSequence).build()
+    }
 
     val transformer = Transformer.Builder(context)
         .setVideoMimeType(MimeTypes.VIDEO_H264)
@@ -1202,7 +1272,7 @@ private fun exportClip(
         .build()
 
     try {
-        transformer.start(edited, output.absolutePath)
+        transformer.start(composition, output.absolutePath)
     } catch (_: Exception) {
         output.delete()
         onDone(false)
@@ -1210,6 +1280,14 @@ private fun exportClip(
 }
 
 
+
+private fun constantGainProvider(gain: Float): GainProcessor.GainProvider =
+    object : GainProcessor.GainProvider {
+        private val safeGain = gain.coerceIn(0f, 1f)
+        override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float = safeGain
+        override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long =
+            if (safeGain == 1f) C.TIME_END_OF_SOURCE else C.TIME_UNSET
+    }
 
 @UnstableApi
 private class TimedRomanHindiWordOverlay(
