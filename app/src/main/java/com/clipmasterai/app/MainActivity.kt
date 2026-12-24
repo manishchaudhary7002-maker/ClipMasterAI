@@ -136,6 +136,7 @@ fun ClipMasterScreen(context: Context) {
     var startText by remember { mutableStateOf("0") }
     var endText by remember { mutableStateOf("30") }
     var playheadSeconds by remember { mutableFloatStateOf(0f) }
+    var aiCutPoints by remember { mutableStateOf<List<Long>>(emptyList()) }
 
     var message by remember { mutableStateOf("अपनी वीडियो चुनें।") }
     var busy by remember { mutableStateOf(false) }
@@ -527,6 +528,19 @@ fun ClipMasterScreen(context: Context) {
                         HorizontalDivider()
                         Text("CLIP TIMELINE • BASIC EDITOR", style = MaterialTheme.typography.titleLarge)
                         Text("अभी single video clip trim, playhead और timed overlays उपलब्ध हैं। Multi-track split/merge अभी बाकी है।", style = MaterialTheme.typography.bodySmall)
+                        Text("AI AUTO TIMELINE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text("Speech timestamps में pauses देखकर AI संभावित cut points सुझाएगा। सुझाव review के लिए हैं; अभी multi-clip export अगला implementation step है।", style = MaterialTheme.typography.bodySmall)
+                        Button(
+                            enabled = speechWordsJson.isNotBlank() && durationMs > 0 && !busy,
+                            onClick = {
+                                aiCutPoints = detectSpeechCutPoints(speechWordsJson, durationMs / 1000L)
+                                message = if (aiCutPoints.isEmpty()) "AI को साफ़ speech pauses नहीं मिले। पहले AI Find Best Moment चलाएँ।" else "AI ने ${aiCutPoints.size} संभावित split points ढूँढे।"
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("✨ AI Detect Split Points") }
+                        if (aiCutPoints.isNotEmpty()) {
+                            Text("AI cut suggestions: " + aiCutPoints.joinToString("s  •  ", postfix = "s"), style = MaterialTheme.typography.bodySmall)
+                        }
                         Text(
                             "Playhead: ${playheadSeconds.toLong()}s / ${durationMs / 1000L}s",
                             style = MaterialTheme.typography.bodySmall
@@ -1210,6 +1224,31 @@ private fun suggestVisualSearchTerms(transcript: String): List<Pair<String, Stri
     )
     return rules.filter { rule -> rule.first.any { keyword -> text.contains(keyword) } }
         .map { it.second }.distinct().take(4)
+}
+
+
+private fun detectSpeechCutPoints(json: String, durationSeconds: Long): List<Long> {
+    val words = try { JSONObject(json).optJSONArray("result") ?: return emptyList() } catch (_: Exception) { return emptyList() }
+    val spoken = (0 until words.length()).mapNotNull { index ->
+        val item = words.optJSONObject(index) ?: return@mapNotNull null
+        val start = item.optDouble("start", -1.0)
+        val end = item.optDouble("end", -1.0)
+        if (start >= 0.0 && end > start) start to end else null
+    }.sortedBy { it.first }
+    if (spoken.size < 2) return emptyList()
+    val cuts = mutableListOf<Long>()
+    var lastBoundary = 0L
+    for (index in 0 until spoken.lastIndex) {
+        val currentEnd = spoken[index].second
+        val nextStart = spoken[index + 1].first
+        val gap = nextStart - currentEnd
+        val candidate = ((currentEnd + nextStart) / 2.0).toLong()
+        if (gap >= 1.15 && candidate - lastBoundary >= 4L && durationSeconds - candidate >= 4L) {
+            cuts.add(candidate)
+            lastBoundary = candidate
+        }
+    }
+    return cuts.distinct().take(12)
 }
 
 private fun findBestSpeechMoment(json: String, durationSeconds: Long): Pair<Long, Long>? {
