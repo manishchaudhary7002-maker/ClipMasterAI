@@ -151,8 +151,9 @@ fun ClipMasterScreen(context: Context) {
     var selectedFilter by remember { mutableStateOf("Original") }
     var selectedZoom by remember { mutableStateOf("Off") }
     var selectedBlur by remember { mutableStateOf("Off") }
-    var includeWatermark by remember { mutableStateOf(true) }
-    var watermarkText by remember { mutableStateOf("MANISH SWM") }
+    val creatorPrefs = remember { context.getSharedPreferences("clipmaster_settings", Context.MODE_PRIVATE) }
+    var includeWatermark by remember { mutableStateOf(creatorPrefs.getBoolean("include_watermark", true)) }
+    var watermarkText by remember { mutableStateOf(creatorPrefs.getString("watermark_text", "MANISH SWM") ?: "MANISH SWM") }
     var captionText by remember { mutableStateOf("") }
     var visualImageUri by remember { mutableStateOf<Uri?>(null) }
     var visualImageName by remember { mutableStateOf("कोई visual image नहीं चुनी") }
@@ -460,7 +461,10 @@ fun ClipMasterScreen(context: Context) {
                         Text("Export की गई वीडियो पर अपना creator नाम दिखाएँ।", style = MaterialTheme.typography.bodySmall)
                         OutlinedTextField(
                             value = watermarkText,
-                            onValueChange = { watermarkText = it.take(24) },
+                            onValueChange = {
+                                watermarkText = it.take(24)
+                                creatorPrefs.edit().putString("watermark_text", watermarkText).apply()
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Watermark नाम") },
                             singleLine = true,
@@ -472,7 +476,13 @@ fun ClipMasterScreen(context: Context) {
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(if (includeWatermark) "Watermark ON" else "Watermark OFF")
-                            Switch(checked = includeWatermark, onCheckedChange = { includeWatermark = it })
+                            Switch(
+                                checked = includeWatermark,
+                                onCheckedChange = {
+                                    includeWatermark = it
+                                    creatorPrefs.edit().putBoolean("include_watermark", it).apply()
+                                }
+                            )
                         }
                     }
                 }
