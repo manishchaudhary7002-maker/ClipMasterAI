@@ -7,6 +7,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.media.MediaRecorder
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -99,6 +102,13 @@ fun ClipMasterScreen(context: Context) {
     var musicName by remember { mutableStateOf("कोई background music नहीं चुना") }
     var originalAudioVolume by remember { mutableFloatStateOf(1f) }
     var musicVolume by remember { mutableFloatStateOf(0.35f) }
+    var voiceoverFile by remember { mutableStateOf<File?>(null) }
+    var voiceoverName by remember { mutableStateOf("कोई voice-over रिकॉर्ड नहीं") }
+    var voiceoverVolume by remember { mutableFloatStateOf(1f) }
+    var fadeInSeconds by remember { mutableFloatStateOf(1f) }
+    var fadeOutSeconds by remember { mutableFloatStateOf(1f) }
+    var isRecordingVoiceover by remember { mutableStateOf(false) }
+    var voiceRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
 
 
     var selectedLanguage by remember {
@@ -114,6 +124,33 @@ fun ClipMasterScreen(context: Context) {
     var creatorTags by remember { mutableStateOf("") }
 
     val scope = rememberCoroutineScope()
+
+    val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            try {
+                val file = File(context.cacheDir, "clipmaster_voice_${System.currentTimeMillis()}.m4a")
+                val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
+                recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+                recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                recorder.setAudioEncodingBitRate(128000)
+                recorder.setAudioSamplingRate(44100)
+                recorder.setOutputFile(file.absolutePath)
+                recorder.prepare()
+                recorder.start()
+                voiceRecorder = recorder
+                voiceoverFile = file
+                isRecordingVoiceover = true
+                voiceoverName = "Voice-over रिकॉर्ड हो रहा है…"
+                message = "अब बोलें। Stop दबाने पर recording सेव होगी।"
+            } catch (e: Exception) {
+                voiceRecorder?.release()
+                voiceRecorder = null
+                isRecordingVoiceover = false
+                message = "Recording शुरू नहीं हो पाई: ${e.message}"
+            }
+        } else message = "Voice-over के लिए microphone permission ज़रूरी है।"
+    }
 
     val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -564,7 +601,11 @@ fun ClipMasterScreen(context: Context) {
                                                 captionStyle,
                                                 musicUri,
                                                 originalAudioVolume,
-                                                musicVolume
+                                                musicVolume,
+                                                voiceoverFile,
+                                                voiceoverVolume,
+                                                fadeInSeconds,
+                                                fadeOutSeconds
                                             ) { saved ->
                                                 busy = false
                                                 message = if (saved)
@@ -626,7 +667,47 @@ fun ClipMasterScreen(context: Context) {
                         Slider(value = originalAudioVolume, onValueChange = { originalAudioVolume = it }, valueRange = 0f..1f)
                         Text("Background music: ${(musicVolume * 100).toInt()}%")
                         Slider(value = musicVolume, onValueChange = { musicVolume = it }, valueRange = 0f..1f)
-                        Text("Music clip की अवधि तक loop होगा। Fade controls अगली audio update में जोड़े जाएँगे।", style = MaterialTheme.typography.bodySmall)
+                        Text("Music clip की अवधि तक loop होगा।")
+                        Text("Fade In: ${fadeInSeconds.toInt()} sec")
+                        Slider(value = fadeInSeconds, onValueChange = { fadeInSeconds = it }, valueRange = 0f..5f, steps = 4)
+                        Text("Fade Out: ${fadeOutSeconds.toInt()} sec")
+                        Slider(value = fadeOutSeconds, onValueChange = { fadeOutSeconds = it }, valueRange = 0f..5f, steps = 4)
+                        HorizontalDivider()
+                        Text("🎙️ Voice-over Recording", style = MaterialTheme.typography.titleMedium)
+                        Text(voiceoverName, style = MaterialTheme.typography.bodySmall)
+                        if (isRecordingVoiceover) {
+                            Button(onClick = {
+                                try {
+                                    voiceRecorder?.stop()
+                                    voiceRecorder?.reset()
+                                    voiceRecorder?.release()
+                                    voiceRecorder = null
+                                    isRecordingVoiceover = false
+                                    voiceoverName = "Voice-over तैयार है"
+                                    message = "Voice-over रिकॉर्ड हो गया; export में mix होगा।"
+                                } catch (e: Exception) {
+                                    voiceRecorder?.release()
+                                    voiceRecorder = null
+                                    isRecordingVoiceover = false
+                                    voiceoverFile?.delete()
+                                    voiceoverFile = null
+                                    voiceoverName = "Recording सेव नहीं हुई"
+                                    message = "Recording पूरी नहीं हो पाई। दोबारा रिकॉर्ड करें।"
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("⏹ Recording Stop करें") }
+                        } else {
+                            OutlinedButton(onClick = {
+                                if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                    audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+                                } else audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+                            }, modifier = Modifier.fillMaxWidth()) { Text("🎙️ Voice-over रिकॉर्ड करें") }
+                        }
+                        if (voiceoverFile != null && !isRecordingVoiceover) {
+                            Text("Voice-over Volume: ${(voiceoverVolume * 100).toInt()}%")
+                            Slider(value = voiceoverVolume, onValueChange = { voiceoverVolume = it }, valueRange = 0f..1f)
+                            OutlinedButton(onClick = { voiceoverFile?.delete(); voiceoverFile = null; voiceoverName = "कोई voice-over रिकॉर्ड नहीं" }, modifier = Modifier.fillMaxWidth()) { Text("Voice-over हटाएँ") }
+                        }
+                        Text("Fade controls background music और original audio पर लागू होंगे। Voice-over clip की शुरुआत से चलेगा।", style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
@@ -1116,6 +1197,10 @@ private fun exportClip(
     musicUri: Uri?,
     originalAudioVolume: Float,
     musicVolume: Float,
+    voiceoverFile: File?,
+    voiceoverVolume: Float,
+    fadeInSeconds: Float,
+    fadeOutSeconds: Float,
     onDone: (Boolean) -> Unit
 ) {
     val output = File(
@@ -1179,9 +1264,10 @@ private fun exportClip(
         override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
     }
 
+    val outputDurationMs = ((endMs - startMs).coerceAtLeast(0L) / speed).toLong()
     val originalAudioProcessors = listOf(
         ToInt16PcmAudioProcessor(),
-        GainProcessor(constantGainProvider(originalAudioVolume))
+        GainProcessor(fadeGainProvider(originalAudioVolume, fadeInSeconds, fadeOutSeconds, outputDurationMs))
     )
     val edited = EditedMediaItem.Builder(mediaItem)
         .setSpeed(speedProvider)
@@ -1193,16 +1279,36 @@ private fun exportClip(
         val musicEdited = EditedMediaItem.Builder(MediaItem.fromUri(musicUri))
             .setEffects(Effects(listOf(
                 ToInt16PcmAudioProcessor(),
-                GainProcessor(constantGainProvider(musicVolume))
+                GainProcessor(fadeGainProvider(musicVolume, fadeInSeconds, fadeOutSeconds, outputDurationMs))
             ), emptyList()))
             .build()
         val musicSequence = EditedMediaItemSequence.withAudioFrom(listOf(musicEdited))
             .buildUpon()
             .setIsLooping(true)
             .build()
-        Composition.Builder(mainSequence, musicSequence).build()
+        val voiceSequence = voiceoverFile?.takeIf { it.exists() && it.length() > 0L }?.let { file ->
+            val voiceItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(file)))
+                .setEffects(Effects(listOf(
+                    ToInt16PcmAudioProcessor(),
+                    GainProcessor(constantGainProvider(voiceoverVolume))
+                ), emptyList()))
+                .build()
+            EditedMediaItemSequence.withAudioFrom(listOf(voiceItem))
+        }
+        if (voiceSequence != null) Composition.Builder(mainSequence, musicSequence, voiceSequence).build()
+        else Composition.Builder(mainSequence, musicSequence).build()
     } else {
-        Composition.Builder(mainSequence).build()
+        val voiceSequence = voiceoverFile?.takeIf { it.exists() && it.length() > 0L }?.let { file ->
+            val voiceItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(file)))
+                .setEffects(Effects(listOf(
+                    ToInt16PcmAudioProcessor(),
+                    GainProcessor(constantGainProvider(voiceoverVolume))
+                ), emptyList()))
+                .build()
+            EditedMediaItemSequence.withAudioFrom(listOf(voiceItem))
+        }
+        if (voiceSequence != null) Composition.Builder(mainSequence, voiceSequence).build()
+        else Composition.Builder(mainSequence).build()
     }
 
     val transformer = Transformer.Builder(context)
@@ -1280,6 +1386,24 @@ private fun exportClip(
 }
 
 
+
+private fun fadeGainProvider(gain: Float, fadeInSeconds: Float, fadeOutSeconds: Float, durationMs: Long): GainProcessor.GainProvider =
+    object : GainProcessor.GainProvider {
+        private val safeGain = gain.coerceIn(0f, 1f)
+        private val fadeInSamples = (fadeInSeconds.coerceAtLeast(0f) * 44100f).toLong()
+        private val fadeOutSamples = (fadeOutSeconds.coerceAtLeast(0f) * 44100f).toLong()
+        private val totalSamples = (durationMs.coerceAtLeast(0L) * 44100L) / 1000L
+        override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float {
+            val fadeIn = (fadeInSeconds.coerceAtLeast(0f) * sampleRate).toLong()
+            val fadeOut = (fadeOutSeconds.coerceAtLeast(0f) * sampleRate).toLong()
+            val total = (durationMs.coerceAtLeast(0L) * sampleRate) / 1000L
+            val inFactor = if (fadeIn > 0L) (samplePosition.toFloat() / fadeIn).coerceIn(0f, 1f) else 1f
+            val outFactor = if (fadeOut > 0L && total > 0L) ((total - samplePosition).toFloat() / fadeOut).coerceIn(0f, 1f) else 1f
+            return safeGain * minOf(inFactor, outFactor)
+        }
+        override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long =
+            if (safeGain == 1f && fadeInSeconds <= 0f && fadeOutSeconds <= 0f) C.TIME_END_OF_SOURCE else C.TIME_UNSET
+    }
 
 private fun constantGainProvider(gain: Float): GainProcessor.GainProvider =
     object : GainProcessor.GainProvider {
