@@ -149,6 +149,7 @@ fun ClipMasterScreen(context: Context) {
     val creatorPrefs = remember { context.getSharedPreferences("clipmaster_settings", Context.MODE_PRIVATE) }
     var outputRatio by remember { mutableStateOf(creatorPrefs.getString("output_ratio", "9:16") ?: "9:16") }
     var selectedSpeed by remember { mutableFloatStateOf(creatorPrefs.getFloat("selected_speed", 1f)) }
+    var aestheticSlowMotion by remember { mutableStateOf(creatorPrefs.getBoolean("aesthetic_slow_motion", true)) }
     var selectedFilter by remember { mutableStateOf(creatorPrefs.getString("selected_filter", "Original") ?: "Original") }
     var selectedZoom by remember { mutableStateOf(creatorPrefs.getString("selected_zoom", "Off") ?: "Off") }
     var selectedBlur by remember { mutableStateOf(creatorPrefs.getString("selected_blur", "Off") ?: "Off") }
@@ -177,6 +178,7 @@ fun ClipMasterScreen(context: Context) {
 
     LaunchedEffect(outputRatio) { creatorPrefs.edit().putString("output_ratio", outputRatio).apply() }
     LaunchedEffect(selectedSpeed) { creatorPrefs.edit().putFloat("selected_speed", selectedSpeed).apply() }
+    LaunchedEffect(aestheticSlowMotion) { creatorPrefs.edit().putBoolean("aesthetic_slow_motion", aestheticSlowMotion).apply() }
     LaunchedEffect(selectedFilter) { creatorPrefs.edit().putString("selected_filter", selectedFilter).apply() }
     LaunchedEffect(selectedZoom) { creatorPrefs.edit().putString("selected_zoom", selectedZoom).apply() }
     LaunchedEffect(selectedBlur) { creatorPrefs.edit().putString("selected_blur", selectedBlur).apply() }
@@ -414,6 +416,14 @@ fun ClipMasterScreen(context: Context) {
                                     }
                                 }
                             }
+                        }
+                        HorizontalDivider()
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.weight(1f)) {
+                                Text("✨ AUTO AESTHETIC SLOW-MO", style = MaterialTheme.typography.titleSmall)
+                                Text("हर 12 सेकंड में 2.5 सेकंड का smooth 0.5x slow-motion moment।", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(checked = aestheticSlowMotion, onCheckedChange = { aestheticSlowMotion = it; message = if (it) "Aesthetic slow-motion ON" else "Aesthetic slow-motion OFF" })
                         }
                     }
                 }
@@ -1690,6 +1700,7 @@ private fun exportClip(
     fadeInSeconds: Float,
     fadeOutSeconds: Float,
     segments: List<ClipSegment>,
+    aestheticSlowMotion: Boolean,
     onDone: (Boolean) -> Unit
 ) {
     val output = File(
@@ -1758,11 +1769,6 @@ private fun exportClip(
         videoEffects.add(OverlayEffect(listOf(TextOverlay.createStaticTextOverlay(styledCaption, captionSettings))))
     }
 
-    val speedProvider = object : SpeedProvider {
-        override fun getSpeed(presentationTimeUs: Long): Float = speed
-        override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
-    }
-
     val outputDurationMs = (safeSegments.sumOf { (it.endSeconds - it.startSeconds).coerceAtLeast(0L) } * 1000.0 / speed).toLong()
     val editedItems = mediaItems.mapIndexed { index, item ->
         val segment = safeSegments[index]
@@ -1805,12 +1811,13 @@ private fun exportClip(
             } catch (_: Exception) { }
         }
 
+        val segmentSpeedProvider = if (aestheticSlowMotion) aestheticSpeedProvider(speed) else constantSpeedProvider(speed)
         val audioProcessors = listOf(
             ToInt16PcmAudioProcessor(),
             GainProcessor(fadeGainProvider(originalAudioVolume, fadeInSeconds, fadeOutSeconds, outputDurationMs))
         )
         EditedMediaItem.Builder(item)
-            .setSpeed(speedProvider)
+            .setSpeed(segmentSpeedProvider)
             .setEffects(Effects(audioProcessors, segmentEffects))
             .build()
     }
