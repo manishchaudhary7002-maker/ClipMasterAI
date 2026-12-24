@@ -766,6 +766,15 @@ fun ClipMasterScreen(context: Context) {
                                 "पहले वीडियो चुनें।"
                         )
 
+                        if (busy) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                "वीडियो प्रोसेस हो रही है। कृपया ऐप खुला रखें और export पूरा होने तक इंतज़ार करें।",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
                         Button(
                             enabled = videoUri != null && !busy && durationMs > 0,
                             onClick = {
@@ -874,7 +883,16 @@ fun ClipMasterScreen(context: Context) {
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("क्लिप एक्सपोर्ट करें")
+                            if (busy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("प्रोसेसिंग…")
+                            } else {
+                                Text("क्लिप एक्सपोर्ट करें")
+                            }
                         }
                     }
                 }
