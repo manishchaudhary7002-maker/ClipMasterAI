@@ -26,3 +26,6 @@ The Android app is not connected to this Worker until a deployment URL and a sec
 - The Worker now uses a Cloudflare per-IP rate-limit binding (10 requests per 60 seconds) and fails closed if the binding or edge client IP is unavailable. This is abuse reduction, not caller authentication; a public endpoint can still be called by anyone and IPs can be shared or rotated.
 - Do not treat rate limiting as authentication. Before broad public release, put the Worker behind an authenticated server-side gateway or equivalent access-control layer. Never embed a shared secret in the Android APK.
 - The Android APK must not contain a shared secret. A public endpoint cannot be made private merely by hiding its URL in the app. The Android app remains disconnected until a real deployment URL and a safe access-control strategy are available.
+
+## Local validation
+Run `npx wrangler@4 deploy --dry-run --config cloud/semantic-worker/wrangler.toml` to validate the Worker bundle and Wrangler bindings without deploying it.
