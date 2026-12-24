@@ -126,6 +126,7 @@ fun ClipMasterScreen(context: Context) {
     val visualIdeas = remember(transcript) { suggestVisualSearchTerms(transcript) }
     var autoVisualBusy by remember { mutableStateOf(false) }
     var speechWordsJson by remember { mutableStateOf("") }
+    var semanticEndpoint by remember { mutableStateOf(context.getSharedPreferences("clipmaster_settings", Context.MODE_PRIVATE).getString("semantic_endpoint", "") ?: "") }
     var creatorHook by remember { mutableStateOf("") }
     var creatorTitle by remember { mutableStateOf("") }
     var creatorTags by remember { mutableStateOf("") }
@@ -637,36 +638,68 @@ fun ClipMasterScreen(context: Context) {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("🤖 AI Visual Storytelling • Auto Images", style = MaterialTheme.typography.titleLarge)
-                        Text("Transcript ke topic ke hisaab se internet se relevant images khud search aur download hongi. Gallery se chunne ki zaroorat nahi.", style = MaterialTheme.typography.bodySmall)
+                        Text("Cloud Semantic AI transcript ka meaning samajhkar scenes aur image prompts chun sakta hai. Endpoint blank ho to local keyword fallback chalega.")
+                        OutlinedTextField(
+                            value = semanticEndpoint,
+                            onValueChange = { value ->
+                                semanticEndpoint = value
+                                context.getSharedPreferences("clipmaster_settings", Context.MODE_PRIVATE).edit().putString("semantic_endpoint", value.trim()).apply()
+                            },
+                            label = { Text("Protected Cloud AI endpoint (HTTPS)") },
+                            placeholder = { Text("https://your-secured-worker.example") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        Text("Sirf secured endpoint use karein. Public/unprotected URL ya API secret yahan na daalein.", style = MaterialTheme.typography.bodySmall)
                         Button(
                             onClick = {
-                                if (visualIdeas.isEmpty()) {
-                                    message = "Pehle AI Speech-to-Text chalao, taaki transcript se image topics mil saken."
-                                } else {
-                                    scope.launch {
-                                        autoVisualBusy = true
-                                        message = "Relevant images internet se search ho rahi hain…"
-                                        val found = withContext(Dispatchers.IO) {
-                                            visualIdeas.take(2).map { idea -> downloadCommonsImage(context, idea.second) }
-                                        }
+                                scope.launch {
+                                    autoVisualBusy = true
+                                    try {
                                         val clipStart = startText.toLongOrNull() ?: 0L
                                         val clipLength = ((endText.toLongOrNull() ?: 30L) - clipStart).coerceAtLeast(1L)
-                                        val timing1 = if (speechWordsJson.isNotBlank() && visualIdeas.isNotEmpty()) findVisualMoment(speechWordsJson, visualIdeas[0].second, clipStart, clipLength) else null
-                                        val timing2 = if (speechWordsJson.isNotBlank() && visualIdeas.size > 1) findVisualMoment(speechWordsJson, visualIdeas[1].second, clipStart, clipLength) else null
-                                        if (found.isNotEmpty() && found[0] != null) {
-                                            visualImageUri = found[0]
-                                            visualImageName = "Auto image 1 • ${visualIdeas[0].first}"
-                                            visualStartText = (timing1?.first ?: 2L).toString()
-                                            visualEndText = (timing1?.second ?: minOf(7L, clipLength)).toString()
+                                        var scenes: List<SemanticSceneClient.Scene> = emptyList()
+                                        if (semanticEndpoint.isNotBlank()) {
+                                            message = "Cloud AI scenes analyze kar raha hai…"
+                                            scenes = withContext(Dispatchers.IO) {
+                                                SemanticSceneClient.analyze(semanticEndpoint.trim(), transcript, speechWordsJson, clipLength.toDouble(), clipStart.toDouble())
+                                            }
                                         }
-                                        if (found.size > 1 && found[1] != null) {
-                                            brollImageUri = found[1]
-                                            brollImageName = "Auto image 2 • ${visualIdeas[1].first}"
-                                            brollStartText = (timing2?.first ?: minOf(8L, clipLength - 1L).coerceAtLeast(0L)).toString()
-                                            brollEndText = (timing2?.second ?: minOf(13L, clipLength)).toString()
+                                        val useCloud = scenes.isNotEmpty()
+                                        val chosen = if (useCloud) scenes.take(2).map { it.sceneTitle to it.visualQuery } else visualIdeas.take(2)
+                                        if (chosen.isEmpty()) {
+                                            message = "Pehle AI Speech-to-Text chalao, taaki transcript se scenes ban saken."
+                                        } else {
+                                            val found = withContext(Dispatchers.IO) { chosen.map { idea -> downloadCommonsImage(context, idea.second) } }
+                                            fun timing(index: Int): Pair<Long, Long>? {
+                                                if (useCloud) {
+                                                    val scene = scenes.getOrNull(index) ?: return null
+                                                    val first = scene.startSec.toLong().coerceIn(0L, clipLength - 1L)
+                                                    val last = scene.endSec.toLong().coerceIn(first + 1L, clipLength)
+                                                    return first to last
+                                                }
+                                                return if (speechWordsJson.isNotBlank()) findVisualMoment(speechWordsJson, chosen[index].second, clipStart, clipLength) else null
+                                            }
+                                            val t1 = if (chosen.isNotEmpty()) timing(0) else null
+                                            val t2 = if (chosen.size > 1) timing(1) else null
+                                            if (found.getOrNull(0) != null) {
+                                                visualImageUri = found[0]
+                                                visualImageName = "Auto image 1 • " + chosen[0].first
+                                                visualStartText = (t1?.first ?: 2L).toString()
+                                                visualEndText = (t1?.second ?: minOf(7L, clipLength)).toString()
+                                            }
+                                            if (found.getOrNull(1) != null) {
+                                                brollImageUri = found[1]
+                                                brollImageName = "Auto image 2 • " + chosen[1].first
+                                                brollStartText = (t2?.first ?: minOf(8L, clipLength - 1L).coerceAtLeast(0L)).toString()
+                                                brollEndText = (t2?.second ?: minOf(13L, clipLength)).toString()
+                                            }
+                                            val count = found.count { it != null }
+                                            message = if (count > 0) count.toString() + " relevant images " + (if (useCloud) "Cloud Semantic AI" else "local fallback") + " se timeline par add ho gayi." else "Images nahi mil paayi. Internet connection check karein."
                                         }
-                                        val count = found.count { it != null }
-                                        message = if (count > 0) "$count relevant images mil gayi aur timeline par add ho gayi." else "Images nahi mil paayi. Internet connection check karke dobara try karein."
+                                    } catch (error: Exception) {
+                                        message = "Auto images mein problem: " + (error.message ?: "unknown error")
+                                    } finally {
                                         autoVisualBusy = false
                                     }
                                 }
@@ -674,7 +707,7 @@ fun ClipMasterScreen(context: Context) {
                             enabled = !autoVisualBusy && transcript.isNotBlank(),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (autoVisualBusy) "Images search ho rahi hain…" else "✨ Auto Find & Add Images")
+                            Text(if (autoVisualBusy) "AI scenes aur images search ho rahi hain…" else "✨ Auto Find & Add Images")
                         }
                         Text(visualImageName, style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
