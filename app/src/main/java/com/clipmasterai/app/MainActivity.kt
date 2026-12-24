@@ -25,7 +25,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -61,6 +63,7 @@ import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,7 +74,55 @@ import java.io.FileInputStream
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { ClipMasterScreen(this) }
+        setContent { ClipMasterLaunch(this) }
+    }
+}
+
+@Composable
+private fun ClipMasterLaunch(context: Context) {
+    var showSplash by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        delay(1800)
+        showSplash = false
+    }
+    if (showSplash) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            androidx.compose.ui.graphics.Color(0xFF090B2B),
+                            androidx.compose.ui.graphics.Color(0xFF4B1FA8),
+                            androidx.compose.ui.graphics.Color(0xFF087E9B)
+                        )
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("▶", color = androidx.compose.ui.graphics.Color(0xFF55E6FF), style = MaterialTheme.typography.displayLarge)
+                Text(
+                    "CLIPMASTER AI",
+                    color = androidx.compose.ui.graphics.Color.White,
+                    style = MaterialTheme.typography.headlineMedium
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "MANISH SWM",
+                    color = androidx.compose.ui.graphics.Color(0xFFFFD76A),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "CREATED BY",
+                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.8f),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+    } else {
+        ClipMasterScreen(context)
     }
 }
 
