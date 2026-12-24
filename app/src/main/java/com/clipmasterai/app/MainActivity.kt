@@ -100,7 +100,6 @@ fun ClipMasterScreen(context: Context) {
     var brollImageName by remember { mutableStateOf("कोई दूसरा B-roll नहीं चुना") }
     var brollStartText by remember { mutableStateOf("8") }
     var brollEndText by remember { mutableStateOf("13") }
-    val visualIdeas = remember(transcript) { suggestVisualSearchTerms(transcript) }
     var autoWordCaptions by remember { mutableStateOf(true) }
     var captionStyle by remember { mutableStateOf("Yellow Pop") }
     var musicUri by remember { mutableStateOf<Uri?>(null) }
@@ -124,6 +123,8 @@ fun ClipMasterScreen(context: Context) {
     var modelReady by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableIntStateOf(0) }
     var transcript by remember { mutableStateOf("") }
+    val visualIdeas = remember(transcript) { suggestVisualSearchTerms(transcript) }
+    var autoVisualBusy by remember { mutableStateOf(false) }
     var creatorHook by remember { mutableStateOf("") }
     var creatorTitle by remember { mutableStateOf("") }
     var creatorTags by remember { mutableStateOf("") }
@@ -165,21 +166,6 @@ fun ClipMasterScreen(context: Context) {
             musicUri = uri
             musicName = uri.lastPathSegment ?: "Selected audio"
             message = "Background music जुड़ गया। Export पर mix होगा।"
-        }
-    }
-
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            visualImageUri = uri
-            visualImageName = uri.lastPathSegment ?: "Selected image"
-            message = "Visual image जुड़ गई। Export से पहले समय सेट करें।"
-        }
-    }
-    val brollPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            brollImageUri = uri
-            brollImageName = uri.lastPathSegment ?: "Selected B-roll"
-            message = "दूसरा B-roll जुड़ गया। इसकी timing सेट करें।"
         }
     }
 
@@ -648,43 +634,53 @@ fun ClipMasterScreen(context: Context) {
                         Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("AI Visual Storytelling • Image Pop-up", style = MaterialTheme.typography.titleLarge)
-                        Text("अपनी gallery से एक relevant तस्वीर चुनें। यह चुने हुए समय पर video में smooth pop-up visual की तरह आएगी।", style = MaterialTheme.typography.bodySmall)
-                        OutlinedButton(onClick = { imagePicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
-                            Text("📸 Visual Image चुनें")
+                        Text("🤖 AI Visual Storytelling • Auto Images", style = MaterialTheme.typography.titleLarge)
+                        Text("Transcript ke topic ke hisaab se internet se relevant images khud search aur download hongi. Gallery se chunne ki zaroorat nahi.", style = MaterialTheme.typography.bodySmall)
+                        Button(
+                            onClick = {
+                                if (visualIdeas.isEmpty()) {
+                                    message = "Pehle AI Speech-to-Text chalao, taaki transcript se image topics mil saken."
+                                } else {
+                                    scope.launch {
+                                        autoVisualBusy = true
+                                        message = "Relevant images internet se search ho rahi hain…"
+                                        val found = withContext(Dispatchers.IO) {
+                                            visualIdeas.take(2).map { idea -> downloadCommonsImage(context, idea.second) }
+                                        }
+                                        if (found.isNotEmpty() && found[0] != null) {
+                                            visualImageUri = found[0]
+                                            visualImageName = "Auto image 1 • ${visualIdeas[0].first}"
+                                            visualStartText = "2"
+                                            visualEndText = "7"
+                                        }
+                                        if (found.size > 1 && found[1] != null) {
+                                            brollImageUri = found[1]
+                                            brollImageName = "Auto image 2 • ${visualIdeas[1].first}"
+                                            brollStartText = "8"
+                                            brollEndText = "13"
+                                        }
+                                        val count = found.count { it != null }
+                                        message = if (count > 0) "$count relevant images mil gayi aur timeline par add ho gayi." else "Images nahi mil paayi. Internet connection check karke dobara try karein."
+                                        autoVisualBusy = false
+                                    }
+                                }
+                            },
+                            enabled = !autoVisualBusy && transcript.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (autoVisualBusy) "Images search ho rahi hain…" else "✨ Auto Find & Add Images")
                         }
                         Text(visualImageName, style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedTextField(value = visualStartText, onValueChange = { visualStartText = it.filter(Char::isDigit) }, label = { Text("दिखे शुरू (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
-                            OutlinedTextField(value = visualEndText, onValueChange = { visualEndText = it.filter(Char::isDigit) }, label = { Text("गायब (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
+                            OutlinedTextField(value = visualStartText, onValueChange = { visualStartText = it.filter(Char::isDigit) }, label = { Text("Image 1 start (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
+                            OutlinedTextField(value = visualEndText, onValueChange = { visualEndText = it.filter(Char::isDigit) }, label = { Text("Image 1 end (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
                         }
-                        Text("समय चुनी हुई clip के शुरू से गिना जाएगा। दोनों visuals अलग-अलग समय पर दिख सकते हैं।", style = MaterialTheme.typography.bodySmall)
-                        if (visualIdeas.isNotEmpty()) {
-                            Divider()
-                            Text("🤖 Speech-based Visual Ideas", style = MaterialTheme.typography.titleMedium)
-                            Text("पहचाने गए शब्दों के आधार पर ये supporting visuals सुझाए गए हैं। तस्वीर आपको Gallery से चुननी होगी।", style = MaterialTheme.typography.bodySmall)
-                            visualIdeas.forEach { idea ->
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(idea.first, style = MaterialTheme.typography.bodyMedium)
-                                        Text("Search: ${idea.second}", style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    TextButton(onClick = {
-                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        clipboard.setPrimaryClip(ClipData.newPlainText("Visual search idea", idea.second))
-                                        message = "Visual search phrase कॉपी हो गया।"
-                                    }) { Text("Copy") }
-                                }
-                            }
-                        }
-                        Divider()
-                        Text("🎬 दूसरा B-roll / Supporting Visual", style = MaterialTheme.typography.titleMedium)
-                        OutlinedButton(onClick = { brollPicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) { Text("दूसरी तस्वीर चुनें") }
-                        Text(brollImageName, style = MaterialTheme.typography.bodySmall)
+                        Text("🎬 Second B-roll: $brollImageName", style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedTextField(value = brollStartText, onValueChange = { brollStartText = it.filter(Char::isDigit) }, label = { Text("दिखे शुरू (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
-                            OutlinedTextField(value = brollEndText, onValueChange = { brollEndText = it.filter(Char::isDigit) }, label = { Text("गायब (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
+                            OutlinedTextField(value = brollStartText, onValueChange = { brollStartText = it.filter(Char::isDigit) }, label = { Text("Image 2 start (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
+                            OutlinedTextField(value = brollEndText, onValueChange = { brollEndText = it.filter(Char::isDigit) }, label = { Text("Image 2 end (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
                         }
+                        Text("Images Wikimedia Commons se aayengi; availability topic aur internet par depend karegi.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
@@ -1010,6 +1006,45 @@ val result = withContext(Dispatchers.IO) {
     }
 }
 
+
+
+private fun downloadCommonsImage(context: Context, query: String): Uri? {
+    var connection: java.net.HttpURLConnection? = null
+    return try {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val api = java.net.URL("https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=filetype%3Abitmap%20$encoded&gsrnamespace=6&gsrlimit=1&prop=imageinfo&iiprop=url&iiurlwidth=900&format=json")
+        connection = (api.openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 12000
+            readTimeout = 15000
+            setRequestProperty("User-Agent", "ClipMasterAI/1.0 (Android video editor)")
+        }
+        val response = connection.inputStream.bufferedReader().use { it.readText() }
+        val pages = JSONObject(response).optJSONObject("query")?.optJSONObject("pages") ?: return null
+        val keys = pages.keys()
+        if (!keys.hasNext()) return null
+        val page = pages.optJSONObject(keys.next()) ?: return null
+        val info = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: return null
+        val imageUrl = info.optString("thumburl", info.optString("url", ""))
+        if (imageUrl.isBlank()) return null
+        var imageConnection: java.net.HttpURLConnection? = null
+        try {
+            imageConnection = (java.net.URL(imageUrl).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 12000
+                readTimeout = 20000
+                setRequestProperty("User-Agent", "ClipMasterAI/1.0")
+            }
+            val file = File(context.cacheDir, "auto_visual_${System.currentTimeMillis()}.jpg")
+            imageConnection.inputStream.use { input -> file.outputStream().use { output -> input.copyTo(output) } }
+            if (file.length() > 0L) Uri.fromFile(file) else null
+        } finally {
+            imageConnection?.disconnect()
+        }
+    } catch (_: Exception) {
+        null
+    } finally {
+        connection?.disconnect()
+    }
+}
 
 private fun suggestVisualSearchTerms(transcript: String): List<Pair<String, String>> {
     val text = transcript.lowercase()
