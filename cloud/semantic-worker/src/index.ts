@@ -4,27 +4,91 @@ export interface Env {
 
 const MODEL = "@cf/meta/llama-3.1-8b-instruct";
 const MAX_TRANSCRIPT_CHARS = 16000;
-
-const headers = {
-  "content-type": "application/json; charset=utf-8",
-  "cache-control": "no-store",
-  "access-control-allow-origin": "*",
-  "access-control-allow-methods": "POST, OPTIONS",
-  "access-control-allow-headers": "Content-Type",
-};
+const MAX_BODY_BYTES = 256_000;
+const MAX_CLIP_SECONDS = 3600;
+const ALLOWED_MOODS = new Set(["neutral", "happy", "sad", "tense", "inspiring", "curious"]);
 
 function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers });
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+function cleanText(value: unknown, maxLength: number): string {
+  return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
+}
+
+function normalizeScenes(rawScenes: unknown, durationSec?: number) {
+  if (!Array.isArray(rawScenes)) return [];
+  const seen = new Set<string>();
+  const scenes: Array<{
+    sceneTitle: string;
+    visualQuery: string;
+    mood: string;
+    startSec: number;
+    endSec: number;
+    reason: string;
+    confidence: number;
+  }> = [];
+
+  for (const raw of rawScenes.slice(0, 24)) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const sceneTitle = cleanText(item.sceneTitle, 80);
+    const visualQuery = cleanText(item.visualQuery, 180);
+    const reason = cleanText(item.reason, 240);
+    const mood = typeof item.mood === "string" && ALLOWED_MOODS.has(item.mood)
+      ? item.mood : "neutral";
+    const start = Number(item.startSec);
+    const end = Number(item.endSec);
+    const confidence = Number(item.confidence);
+    if (!visualQuery || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+
+    const startSec = Math.max(0, Math.min(start, durationSec ?? MAX_CLIP_SECONDS));
+    const endSec = Math.max(0, Math.min(end, durationSec ?? MAX_CLIP_SECONDS));
+    if (endSec <= startSec) continue;
+
+    const key = visualQuery.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    scenes.push({
+      sceneTitle: sceneTitle || visualQuery,
+      visualQuery,
+      mood,
+      startSec: Number(startSec.toFixed(2)),
+      endSec: Number(endSec.toFixed(2)),
+      reason,
+      confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : 0.5,
+    });
+    if (scenes.length === 8) break;
+  }
+
+  return scenes.sort((a, b) => a.startSec - b.startSec);
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
-    if (request.method !== "POST") return json({ error: "Use POST." }, 405);
+    if (request.method !== "POST") {
+      return json({ error: "Use POST." }, 405);
+    }
 
-    let body: { transcript?: unknown; words?: unknown };
+    const contentLength = Number(request.headers.get("content-length") || 0);
+    if (contentLength > MAX_BODY_BYTES) {
+      return json({ error: "Request is too large." }, 413);
+    }
+
+    let body: { transcript?: unknown; words?: unknown; durationSec?: unknown };
     try {
-      body = await request.json() as typeof body;
+      const text = await request.text();
+      if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) {
+        return json({ error: "Request is too large." }, 413);
+      }
+      body = JSON.parse(text) as typeof body;
     } catch {
       return json({ error: "Invalid JSON request." }, 400);
     }
@@ -35,18 +99,31 @@ export default {
       return json({ error: "Transcript is too long. Send a shorter clip." }, 413);
     }
 
-    const words = Array.isArray(body.words) ? body.words.slice(0, 1800) : [];
+    const suppliedDuration = Number(body.durationSec);
+    const durationSec = Number.isFinite(suppliedDuration) && suppliedDuration > 0
+      ? Math.min(suppliedDuration, MAX_CLIP_SECONDS) : undefined;
+    const words = Array.isArray(body.words) ? body.words.slice(0, 1800).map((word) => {
+      if (!word || typeof word !== "object") return null;
+      const item = word as Record<string, unknown>;
+      const text = cleanText(item.word ?? item.text, 80);
+      const start = Number(item.start);
+      const end = Number(item.end);
+      if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+      return { word: text, start: Math.max(0, start), end: Math.max(0, end) };
+    }).filter(Boolean) : [];
+
     const system = `You are ClipMaster AI, an expert short-video visual story editor.
 Understand Hindi, Roman Hindi, and English by meaning, not by keyword matching.
 Break the transcript into up to 8 visually distinct scenes. Select visuals that directly illustrate the spoken meaning.
 Avoid repeated, generic, misleading, or unrelated visuals. Prefer concrete searchable photo subjects.
-Use the supplied word timestamps to align each scene. If timestamps are unavailable, estimate proportionally and set confidence low.
-Return ONLY valid JSON matching the requested schema. Never invent facts or claim a visual depicts a real person unless explicitly stated.`;
+Use supplied word timestamps to align each scene. If timestamps are unavailable, estimate proportionally and set confidence low.
+Return only JSON matching the requested schema. Never invent facts or claim a visual depicts a real person unless explicitly stated.`;
 
     const user = `Analyze this spoken transcript and timestamp data.
 TRANSCRIPT:
 ${transcript}
-WORD TIMESTAMPS (may be empty):
+CLIP DURATION SECONDS: ${durationSec ?? "unknown"}
+WORD TIMESTAMPS:
 ${JSON.stringify(words)}
 
 Return scene objects with:
@@ -90,20 +167,16 @@ Create distinct scenes only where the meaning changes. No filler scenes.`;
           },
         },
         max_tokens: 1800,
-      }) as { response?: string };
+      }) as { response?: unknown };
 
       const raw = result?.response;
       if (!raw) return json({ error: "AI returned an empty response." }, 502);
       const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
-      if (!parsed || !Array.isArray(parsed.scenes)) {
+      if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { scenes?: unknown }).scenes)) {
         return json({ error: "AI response did not contain scenes." }, 502);
       }
 
-      const scenes = parsed.scenes.slice(0, 8).filter((scene: any) =>
-        scene && typeof scene.visualQuery === "string" &&
-        Number.isFinite(scene.startSec) && Number.isFinite(scene.endSec) &&
-        scene.endSec > scene.startSec
-      );
+      const scenes = normalizeScenes((parsed as { scenes: unknown[] }).scenes, durationSec);
       return json({ scenes, model: MODEL, transcriptOnly: true });
     } catch {
       return json({ error: "Semantic AI is temporarily unavailable. Try again later." }, 503);
