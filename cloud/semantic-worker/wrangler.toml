@@ -1,0 +1,6 @@
+name = "clipmaster-ai-semantic"
+main = "src/index.ts"
+compatibility_date = "2026-12-24"
+
+[ai]
+binding = "AI"
