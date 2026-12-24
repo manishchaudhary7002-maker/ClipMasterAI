@@ -1059,6 +1059,15 @@ val result = withContext(Dispatchers.IO) {
                     "नोट: पहली बार भाषा मॉडल डाउनलोड करने के लिए इंटरनेट चाहिए।",
                     style = MaterialTheme.typography.bodySmall
                 )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                Text(
+                    "Created by Manish SWM",
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
             }
         }
     }
