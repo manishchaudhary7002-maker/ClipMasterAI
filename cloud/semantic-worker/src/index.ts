@@ -1,5 +1,10 @@
+export interface RateLimitBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
 export interface Env {
   AI: Ai;
+  RATE_LIMITER?: RateLimitBinding;
 }
 
 const MODEL = "@cf/meta/llama-3.1-8b-instruct";
@@ -75,6 +80,25 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method !== "POST") {
       return json({ error: "Use POST." }, 405);
+    }
+
+    // Fail closed if edge rate limiting is not configured or unavailable.
+    const clientIp = request.headers.get("cf-connecting-ip");
+    if (!env.RATE_LIMITER || !clientIp) {
+      return json({ error: "Service protection is not configured." }, 503);
+    }
+    try {
+      const allowed = await env.RATE_LIMITER.limit({ key: clientIp });
+      if (!allowed.success) {
+        return json({ error: "Too many requests. Please try again later." }, 429);
+      }
+    } catch {
+      return json({ error: "Service protection is temporarily unavailable." }, 503);
+    }
+
+    const contentType = request.headers.get("content-type") || "";
+    if (!contentType.toLowerCase().includes("application/json")) {
+      return json({ error: "Content-Type must be application/json." }, 415);
     }
 
     const contentLength = Number(request.headers.get("content-length") || 0);
