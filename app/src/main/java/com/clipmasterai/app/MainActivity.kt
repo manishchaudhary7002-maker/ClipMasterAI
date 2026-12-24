@@ -96,6 +96,10 @@ fun ClipMasterScreen(context: Context) {
     var visualImageName by remember { mutableStateOf("कोई visual image नहीं चुनी") }
     var visualStartText by remember { mutableStateOf("2") }
     var visualEndText by remember { mutableStateOf("7") }
+    var brollImageUri by remember { mutableStateOf<Uri?>(null) }
+    var brollImageName by remember { mutableStateOf("कोई दूसरा B-roll नहीं चुना") }
+    var brollStartText by remember { mutableStateOf("8") }
+    var brollEndText by remember { mutableStateOf("13") }
     var autoWordCaptions by remember { mutableStateOf(true) }
     var captionStyle by remember { mutableStateOf("Yellow Pop") }
     var musicUri by remember { mutableStateOf<Uri?>(null) }
@@ -168,6 +172,13 @@ fun ClipMasterScreen(context: Context) {
             visualImageUri = uri
             visualImageName = uri.lastPathSegment ?: "Selected image"
             message = "Visual image जुड़ गई। Export से पहले समय सेट करें।"
+        }
+    }
+    val brollPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            brollImageUri = uri
+            brollImageName = uri.lastPathSegment ?: "Selected B-roll"
+            message = "दूसरा B-roll जुड़ गया। इसकी timing सेट करें।"
         }
     }
 
@@ -597,6 +608,9 @@ fun ClipMasterScreen(context: Context) {
                                                 visualImageUri,
                                                 (visualStartText.toLongOrNull() ?: 0L) * 1000L,
                                                 (visualEndText.toLongOrNull() ?: 0L) * 1000L,
+                                                brollImageUri,
+                                                (brollStartText.toLongOrNull() ?: 0L) * 1000L,
+                                                (brollEndText.toLongOrNull() ?: 0L) * 1000L,
                                                 timedWordsJson,
                                                 captionStyle,
                                                 musicUri,
@@ -643,7 +657,15 @@ fun ClipMasterScreen(context: Context) {
                             OutlinedTextField(value = visualStartText, onValueChange = { visualStartText = it.filter(Char::isDigit) }, label = { Text("दिखे शुरू (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
                             OutlinedTextField(value = visualEndText, onValueChange = { visualEndText = it.filter(Char::isDigit) }, label = { Text("गायब (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
                         }
-                        Text("समय चुनी हुई clip के शुरू से गिना जाएगा। अभी एक image overlay उपलब्ध है; automatic object matching और B-roll अगली stages में आएँगे।", style = MaterialTheme.typography.bodySmall)
+                        Text("समय चुनी हुई clip के शुरू से गिना जाएगा। दोनों visuals अलग-अलग समय पर दिख सकते हैं।", style = MaterialTheme.typography.bodySmall)
+                        Divider()
+                        Text("🎬 दूसरा B-roll / Supporting Visual", style = MaterialTheme.typography.titleMedium)
+                        OutlinedButton(onClick = { brollPicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) { Text("दूसरी तस्वीर चुनें") }
+                        Text(brollImageName, style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(value = brollStartText, onValueChange = { brollStartText = it.filter(Char::isDigit) }, label = { Text("दिखे शुरू (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
+                            OutlinedTextField(value = brollEndText, onValueChange = { brollEndText = it.filter(Char::isDigit) }, label = { Text("गायब (sec)") }, modifier = Modifier.weight(1f), singleLine = true)
+                        }
                     }
                 }
 
@@ -1192,6 +1214,9 @@ private fun exportClip(
     visualImageUri: Uri?,
     visualStartMs: Long,
     visualEndMs: Long,
+    brollImageUri: Uri?,
+    brollStartMs: Long,
+    brollEndMs: Long,
     timedWordsJson: String?,
     captionStyle: String,
     musicUri: Uri?,
@@ -1238,6 +1263,20 @@ private fun exportClip(
                 if (image !== decoded) decoded.recycle()
                 val overlayStartUs = (visualStartMs.coerceAtLeast(0L) * 1000L / speed).toLong()
                 val overlayEndUs = (visualEndMs.coerceAtLeast(0L) * 1000L / speed).toLong()
+                if (overlayEndUs > overlayStartUs) videoEffects.add(OverlayEffect(listOf(TimedImageOverlay(image, overlayStartUs, overlayEndUs))))
+            }
+        } catch (_: Exception) { }
+    }
+    if (brollImageUri != null && brollEndMs > brollStartMs) {
+        try {
+            val decoded = context.contentResolver.openInputStream(brollImageUri)?.use { BitmapFactory.decodeStream(it) }
+            if (decoded != null) {
+                val maxSide = 720
+                val ratio = minOf(1f, maxSide.toFloat() / maxOf(decoded.width, decoded.height))
+                val image = Bitmap.createScaledBitmap(decoded, (decoded.width * ratio).toInt().coerceAtLeast(1), (decoded.height * ratio).toInt().coerceAtLeast(1), true)
+                if (image !== decoded) decoded.recycle()
+                val overlayStartUs = (brollStartMs.coerceAtLeast(0L) * 1000L / speed).toLong()
+                val overlayEndUs = (brollEndMs.coerceAtLeast(0L) * 1000L / speed).toLong()
                 if (overlayEndUs > overlayStartUs) videoEffects.add(OverlayEffect(listOf(TimedImageOverlay(image, overlayStartUs, overlayEndUs))))
             }
         } catch (_: Exception) { }
