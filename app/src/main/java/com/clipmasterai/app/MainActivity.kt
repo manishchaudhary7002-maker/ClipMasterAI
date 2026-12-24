@@ -254,6 +254,8 @@ fun ClipMasterScreen(context: Context) {
 
                 durationMs = info.first
                 playheadSeconds = 0f
+                aiCutPoints = emptyList()
+                speechWordsJson = ""
                 videoName = info.second
                 startText = "0"
                 endText = minOf(60L, info.first / 1000L).toString()
@@ -547,14 +549,24 @@ fun ClipMasterScreen(context: Context) {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text("Pause cut • ${cutSecond}s", style = MaterialTheme.typography.bodyMedium)
-                                    OutlinedButton(
-                                        enabled = !busy && cutSecond > (startText.toLongOrNull() ?: 0L),
-                                        onClick = {
-                                            endText = cutSecond.toString()
-                                            playheadSeconds = cutSecond.toFloat()
-                                            message = "AI cut point ${cutSecond}s को clip end बनाया गया। Export से पहले range जाँचें।"
-                                        }
-                                    ) { Text("Set as End") }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        OutlinedButton(
+                                            enabled = !busy && cutSecond < (endText.toLongOrNull() ?: Long.MAX_VALUE),
+                                            onClick = {
+                                                startText = cutSecond.toString()
+                                                playheadSeconds = cutSecond.toFloat()
+                                                message = "AI cut point ${cutSecond}s को clip start बनाया गया। Export से पहले range जाँचें।"
+                                            }
+                                        ) { Text("Start") }
+                                        OutlinedButton(
+                                            enabled = !busy && cutSecond > (startText.toLongOrNull() ?: 0L),
+                                            onClick = {
+                                                endText = cutSecond.toString()
+                                                playheadSeconds = cutSecond.toFloat()
+                                                message = "AI cut point ${cutSecond}s को clip end बनाया गया। Export से पहले range जाँचें।"
+                                            }
+                                        ) { Text("End") }
+                                    }
                                 }
                             }
                         }
