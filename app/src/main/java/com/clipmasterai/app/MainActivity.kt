@@ -71,6 +71,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 
+private data class ClipSegment(val startSeconds: Long, val endSeconds: Long)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -137,6 +139,7 @@ fun ClipMasterScreen(context: Context) {
     var endText by remember { mutableStateOf("30") }
     var playheadSeconds by remember { mutableFloatStateOf(0f) }
     var aiCutPoints by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var clipSegments by remember { mutableStateOf<List<ClipSegment>>(emptyList()) }
 
     var message by remember { mutableStateOf("अपनी वीडियो चुनें।") }
     var busy by remember { mutableStateOf(false) }
@@ -255,6 +258,7 @@ fun ClipMasterScreen(context: Context) {
                 durationMs = info.first
                 playheadSeconds = 0f
                 aiCutPoints = emptyList()
+                clipSegments = emptyList()
                 speechWordsJson = ""
                 videoName = info.second
                 startText = "0"
@@ -605,6 +609,46 @@ fun ClipMasterScreen(context: Context) {
                             "Selected range: ${startText}s — ${endText}s  •  Export limit: 90s",
                             style = MaterialTheme.typography.bodySmall
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                enabled = durationMs > 0 && !busy && clipSegments.size < 10 &&
+                                    (endText.toLongOrNull() ?: 0L) > (startText.toLongOrNull() ?: 0L) &&
+                                    (endText.toLongOrNull() ?: 0L) <= durationMs / 1000L,
+                                onClick = {
+                                    val s = startText.toLongOrNull() ?: 0L
+                                    val e = endText.toLongOrNull() ?: 0L
+                                    if (clipSegments.any { s < it.endSeconds && e > it.startSeconds }) {
+                                        message = "यह हिस्सा पहले से जोड़े गए segment से overlap करता है।"
+                                    } else {
+                                        clipSegments = (clipSegments + ClipSegment(s, e)).sortedBy { it.startSeconds }
+                                        message = "Segment जोड़ा गया। कुल ${clipSegments.size} हिस्से तैयार हैं।"
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("＋ Add Segment") }
+                            OutlinedButton(
+                                enabled = clipSegments.isNotEmpty() && !busy,
+                                onClick = { clipSegments = emptyList(); message = "Segment list साफ़ हुई।" },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Clear List") }
+                        }
+                        if (clipSegments.isNotEmpty()) {
+                            Text("MULTI-CLIP QUEUE • ${clipSegments.size}/10", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            clipSegments.forEachIndexed { index, segment ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("${index + 1}. ${segment.startSeconds}s – ${segment.endSeconds}s")
+                                    TextButton(
+                                        enabled = !busy,
+                                        onClick = { clipSegments = clipSegments.filterIndexed { i, _ -> i != index } }
+                                    ) { Text("Remove") }
+                                }
+                            }
+                            Text("Export में ये हिस्से क्रम से जुड़ेंगे। Multi-clip export में timed image/B-roll और word captions फिलहाल लागू नहीं होंगे; static caption, filter और audio mix रहेंगे।", style = MaterialTheme.typography.bodySmall)
+                        }
                         Text("Quick clip presets", style = MaterialTheme.typography.labelLarge)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -649,11 +693,13 @@ fun ClipMasterScreen(context: Context) {
                                 if (thermalTooHigh) {
                                     message = "फोन का तापमान ज्यादा है। Export रोक दिया गया है। फोन ठंडा होने पर दोबारा कोशिश करें।"
                                 } else if (
-                                    end <= start ||
-                                    end - start > 90 ||
-                                    end * 1000 > durationMs
+                                    (clipSegments.isEmpty() && (end <= start || end - start > 90 || end * 1000 > durationMs)) ||
+                                    (clipSegments.isNotEmpty() && (
+                                        clipSegments.any { it.endSeconds <= it.startSeconds || it.endSeconds * 1000L > durationMs } ||
+                                        clipSegments.sumOf { it.endSeconds - it.startSeconds } > 90L
+                                    ))
                                 ) {
-                                    message = "1 से 90 सेकंड के बीच सही समय चुनें।"
+                                    message = "सभी segments सही रखें और कुल अवधि 90 सेकंड से कम रखें।"
                                 } else {
                                     busy = true
                                     message = "वीडियो प्रोसेस हो रही है…"
@@ -686,6 +732,7 @@ fun ClipMasterScreen(context: Context) {
                                                 } finally { captionAudio.delete() }
                                             } else null
 
+                                            val exportSegments = if (clipSegments.isEmpty()) listOf(ClipSegment(start, end)) else clipSegments
                                             exportClip(
                                                 context,
                                                 videoUri!!,
@@ -710,11 +757,12 @@ fun ClipMasterScreen(context: Context) {
                                                 voiceoverFile,
                                                 voiceoverVolume,
                                                 fadeInSeconds,
-                                                fadeOutSeconds
+                                                fadeOutSeconds,
+                                                exportSegments
                                             ) { saved ->
                                                 busy = false
                                                 message = if (saved)
-                                                    "क्लिप Movies/ClipMasterAI में सेव हो गई।"
+                                                    "वीडियो Movies/ClipMasterAI में सेव हो गई।"
                                                 else
                                                     "एक्सपोर्ट नहीं हो पाया।"
                                             }
@@ -1514,6 +1562,7 @@ private fun exportClip(
     voiceoverVolume: Float,
     fadeInSeconds: Float,
     fadeOutSeconds: Float,
+    segments: List<ClipSegment>,
     onDone: (Boolean) -> Unit
 ) {
     val output = File(
@@ -1521,15 +1570,20 @@ private fun exportClip(
         "clipmaster_${System.currentTimeMillis()}.mp4"
     )
 
-    val mediaItem = MediaItem.Builder()
-        .setUri(uri)
-        .setClippingConfiguration(
-            MediaItem.ClippingConfiguration.Builder()
-                .setStartPositionMs(startMs)
-                .setEndPositionMs(endMs)
-                .build()
-        )
-        .build()
+    val safeSegments = segments.filter { it.endSeconds > it.startSeconds }
+    if (safeSegments.isEmpty()) { onDone(false); return }
+    val mediaItems = safeSegments.map { segment ->
+        MediaItem.Builder()
+            .setUri(uri)
+            .setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(segment.startSeconds * 1000L)
+                    .setEndPositionMs(segment.endSeconds * 1000L)
+                    .build()
+            )
+            .build()
+    }
+    val isMultiClip = mediaItems.size > 1
 
     val videoEffects = mutableListOf<androidx.media3.common.Effect>()
     if (crop != null) videoEffects.add(crop)
@@ -1541,7 +1595,7 @@ private fun exportClip(
         "B&W" -> videoEffects.add(RgbFilter.createGrayscaleFilter())
         "Negative" -> videoEffects.add(RgbFilter.createInvertedFilter())
     }
-    if (visualImageUri != null && visualEndMs > visualStartMs) {
+    if (!isMultiClip && visualImageUri != null && visualEndMs > visualStartMs) {
         try {
             val decoded = context.contentResolver.openInputStream(visualImageUri)?.use { BitmapFactory.decodeStream(it) }
             if (decoded != null) {
@@ -1555,7 +1609,7 @@ private fun exportClip(
             }
         } catch (_: Exception) { }
     }
-    if (brollImageUri != null && brollEndMs > brollStartMs) {
+    if (!isMultiClip && brollImageUri != null && brollEndMs > brollStartMs) {
         try {
             val decoded = context.contentResolver.openInputStream(brollImageUri)?.use { BitmapFactory.decodeStream(it) }
             if (decoded != null) {
@@ -1569,7 +1623,7 @@ private fun exportClip(
             }
         } catch (_: Exception) { }
     }
-    if (!timedWordsJson.isNullOrBlank()) {
+    if (!isMultiClip && !timedWordsJson.isNullOrBlank()) {
         try {
             videoEffects.add(OverlayEffect(listOf(TimedRomanHindiWordOverlay(timedWordsJson, speed, captionStyle))))
         } catch (_: Exception) { }
@@ -1596,12 +1650,14 @@ private fun exportClip(
         ToInt16PcmAudioProcessor(),
         GainProcessor(fadeGainProvider(originalAudioVolume, fadeInSeconds, fadeOutSeconds, outputDurationMs))
     )
-    val edited = EditedMediaItem.Builder(mediaItem)
-        .setSpeed(speedProvider)
-        .setEffects(Effects(originalAudioProcessors, videoEffects))
-        .build()
+    val editedItems = mediaItems.map { item ->
+        EditedMediaItem.Builder(item)
+            .setSpeed(speedProvider)
+            .setEffects(Effects(originalAudioProcessors, videoEffects))
+            .build()
+    }
 
-    val mainSequence = EditedMediaItemSequence.withAudioAndVideoFrom(listOf(edited))
+    val mainSequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
     val composition = if (musicUri != null) {
         val musicEdited = EditedMediaItem.Builder(MediaItem.fromUri(musicUri))
             .setEffects(Effects(listOf(
