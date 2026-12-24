@@ -26,7 +26,8 @@ object SemanticSceneClient {
         endpoint: String,
         transcript: String,
         wordsJson: String? = null,
-        durationSec: Double? = null
+        durationSec: Double? = null,
+        clipStartSec: Double = 0.0
     ): List<Scene> {
         require(transcript.isNotBlank()) { "Transcript is required." }
         require(transcript.length <= 16_000) { "Transcript is too long." }
@@ -39,7 +40,18 @@ object SemanticSceneClient {
         val request = JSONObject().put("transcript", transcript)
         if (!wordsJson.isNullOrBlank()) {
             val words = try {
-                JSONArray(wordsJson)
+                val source = JSONObject(wordsJson).optJSONArray("result") ?: JSONArray()
+                JSONArray().also { normalized ->
+                    for (index in 0 until source.length()) {
+                        val item = source.optJSONObject(index) ?: continue
+                        val start = item.optDouble("start", -1.0) - clipStartSec
+                        val end = item.optDouble("end", -1.0) - clipStartSec
+                        val word = item.optString("word", "").trim()
+                        if (word.isNotEmpty() && start >= 0.0 && end >= start) {
+                            normalized.put(JSONObject().put("word", word).put("start", start).put("end", end))
+                        }
+                    }
+                }
             } catch (_: Exception) {
                 JSONArray()
             }
