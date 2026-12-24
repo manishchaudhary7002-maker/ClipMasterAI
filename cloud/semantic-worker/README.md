@@ -23,5 +23,6 @@ The Android app is not connected to this Worker until a deployment URL and a sec
 - Request body is capped at 256 KB; transcript text is capped at 16,000 characters.
 - Optional clip duration is capped at one hour and returned scene times are clamped to it.
 - Scene output is normalized, sorted by start time, limited to 8 entries, and duplicate visual queries are removed.
-- This Worker currently has no caller authentication or rate limiter. The absence of browser CORS headers is not authentication; do not expose the URL publicly or connect it to the released app until an access-control and abuse-control design is in place.
-- The Android APK must not contain a shared secret. A public endpoint cannot be made private merely by hiding its URL in the app.
+- The Worker now uses a Cloudflare per-IP rate-limit binding (10 requests per 60 seconds) and fails closed if the binding or edge client IP is unavailable. This is abuse reduction, not caller authentication; a public endpoint can still be called by anyone and IPs can be shared or rotated.
+- Do not treat rate limiting as authentication. Before broad public release, put the Worker behind an authenticated server-side gateway or equivalent access-control layer. Never embed a shared secret in the Android APK.
+- The Android APK must not contain a shared secret. A public endpoint cannot be made private merely by hiding its URL in the app. The Android app remains disconnected until a real deployment URL and a safe access-control strategy are available.
