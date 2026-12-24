@@ -278,7 +278,7 @@ fun ClipMasterScreen(context: Context) {
                 startText = "0"
                 endText = minOf(60L, info.first / 1000L).toString()
                 transcript = ""
-                outputRatio = "9:16"
+                // Keep the creator's saved output ratio when selecting another video.
                 captionText = ""
 
                 message = if (durationMs > 0)
