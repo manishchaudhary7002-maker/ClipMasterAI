@@ -36,6 +36,9 @@ object SemanticSceneClient {
         require(url.protocol.equals("https", ignoreCase = true)) {
             "Semantic AI endpoint must use HTTPS."
         }
+        require(url.host.isNotBlank() && url.userInfo == null && url.ref == null) {
+            "Semantic AI endpoint URL is invalid."
+        }
 
         val request = JSONObject().put("transcript", transcript)
         if (!wordsJson.isNullOrBlank()) {
@@ -65,6 +68,8 @@ object SemanticSceneClient {
             requestMethod = "POST"
             connectTimeout = 15_000
             readTimeout = 45_000
+            instanceFollowRedirects = false
+            useCaches = false
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
@@ -77,7 +82,21 @@ object SemanticSceneClient {
 
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val responseText = stream?.use { input ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8_192)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > 256 * 1024) {
+                        throw IllegalStateException("Semantic AI response is too large.")
+                    }
+                    output.write(buffer, 0, count)
+                }
+                output.toString(Charsets.UTF_8.name())
+            }.orEmpty()
             if (status !in 200..299) {
                 val message = try {
                     JSONObject(responseText).optString("error", "Semantic AI request failed ($status).")
