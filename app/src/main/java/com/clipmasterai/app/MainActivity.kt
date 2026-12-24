@@ -125,6 +125,7 @@ fun ClipMasterScreen(context: Context) {
     var transcript by remember { mutableStateOf("") }
     val visualIdeas = remember(transcript) { suggestVisualSearchTerms(transcript) }
     var autoVisualBusy by remember { mutableStateOf(false) }
+    var speechWordsJson by remember { mutableStateOf("") }
     var creatorHook by remember { mutableStateOf("") }
     var creatorTitle by remember { mutableStateOf("") }
     var creatorTags by remember { mutableStateOf("") }
@@ -438,6 +439,7 @@ fun ClipMasterScreen(context: Context) {
                                             creatorTitle = pack.second
                                             creatorTags = pack.third
                                             transcript = pack.fourth
+                                            speechWordsJson = result
                                             message = "AI ने संभावित अच्छा 30 सेकंड का बोलने वाला हिस्सा चुना। एक बार preview करके देखें।"
                                         }
                                     } catch (e: Exception) {
@@ -647,17 +649,21 @@ fun ClipMasterScreen(context: Context) {
                                         val found = withContext(Dispatchers.IO) {
                                             visualIdeas.take(2).map { idea -> downloadCommonsImage(context, idea.second) }
                                         }
+                                        val clipStart = startText.toLongOrNull() ?: 0L
+                                        val clipLength = ((endText.toLongOrNull() ?: 30L) - clipStart).coerceAtLeast(1L)
+                                        val timing1 = if (speechWordsJson.isNotBlank() && visualIdeas.isNotEmpty()) findVisualMoment(speechWordsJson, visualIdeas[0].second, clipStart, clipLength) else null
+                                        val timing2 = if (speechWordsJson.isNotBlank() && visualIdeas.size > 1) findVisualMoment(speechWordsJson, visualIdeas[1].second, clipStart, clipLength) else null
                                         if (found.isNotEmpty() && found[0] != null) {
                                             visualImageUri = found[0]
                                             visualImageName = "Auto image 1 • ${visualIdeas[0].first}"
-                                            visualStartText = "2"
-                                            visualEndText = "7"
+                                            visualStartText = (timing1?.first ?: 2L).toString()
+                                            visualEndText = (timing1?.second ?: minOf(7L, clipLength)).toString()
                                         }
                                         if (found.size > 1 && found[1] != null) {
                                             brollImageUri = found[1]
                                             brollImageName = "Auto image 2 • ${visualIdeas[1].first}"
-                                            brollStartText = "8"
-                                            brollEndText = "13"
+                                            brollStartText = (timing2?.first ?: minOf(8L, clipLength - 1L).coerceAtLeast(0L)).toString()
+                                            brollEndText = (timing2?.second ?: minOf(13L, clipLength)).toString()
                                         }
                                         val count = found.count { it != null }
                                         message = if (count > 0) "$count relevant images mil gayi aur timeline par add ho gayi." else "Images nahi mil paayi. Internet connection check karke dobara try karein."
@@ -1044,6 +1050,36 @@ private fun downloadCommonsImage(context: Context, query: String): Uri? {
     } finally {
         connection?.disconnect()
     }
+}
+
+private fun findVisualMoment(json: String, query: String, clipStart: Long, clipLength: Long): Pair<Long, Long>? {
+    val tokens = when {
+        query.contains("classroom") -> listOf("school", "स्कूल", "विद्यालय", "पढ़ाई", "पढ़ाई", "student", "class")
+        query.contains("food") -> listOf("खाना", "भोजन", "food", "eat", "खाया", "cook")
+        query.contains("river") -> listOf("पानी", "water", "नदी", "river", "समुद्र", "समुंदर")
+        query.contains("rain") -> listOf("बारिश", "बारिस", "rain", "बादल", "cloud")
+        query.contains("family") -> listOf("घर", "मकान", "home", "house", "परिवार", "family")
+        query.contains("business") -> listOf("पैसा", "धन", "money", "कमाई", "business", "व्यापार")
+        query.contains("smartphone") -> listOf("मोबाइल", "फोन", "mobile", "phone", "कंप्यूटर", "computer")
+        query.contains("sports") -> listOf("खेल", "क्रिकेट", "football", "मैच", "game", "खिलाड़ी")
+        query.contains("forest") -> listOf("पेड़", "पेड़", "जंगल", "forest", "tree", "nature", "प्रकृति")
+        query.contains("travel") -> listOf("यात्रा", "सफर", "travel", "गाड़ी", "गाड़ी", "car", "train")
+        else -> emptyList()
+    }
+    if (tokens.isEmpty()) return null
+    val words = try { JSONObject(json).optJSONArray("result") ?: return null } catch (_: Exception) { return null }
+    for (i in 0 until words.length()) {
+        val item = words.optJSONObject(i) ?: continue
+        val word = item.optString("word", "").lowercase().trim()
+        if (tokens.any { word.contains(it) || (word.length >= 3 && it.contains(word)) }) {
+            val absoluteStart = item.optDouble("start", -1.0)
+            if (absoluteStart < clipStart || absoluteStart < 0.0) continue
+            val relative = (absoluteStart - clipStart).toLong().coerceIn(0L, clipLength - 1L)
+            val end = minOf(clipLength, relative + 5L).coerceAtLeast(relative + 1L)
+            return Pair(relative, end)
+        }
+    }
+    return null
 }
 
 private fun suggestVisualSearchTerms(transcript: String): List<Pair<String, String>> {
