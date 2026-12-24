@@ -718,21 +718,29 @@ fun ClipMasterScreen(context: Context) {
                                                 }
                                             } else null
 
-                                            val timedWordsJson = if (autoWordCaptions && modelReady) {
-                                                val captionAudio = File(context.cacheDir, "clipmaster_caption_audio.pcm")
-                                                try {
-                                                    withContext(Dispatchers.IO) {
-                                                        AudioExtractor.extractClipAudio(context, videoUri!!, start * 1000, end * 1000, captionAudio)
-                                                        val recognizer = SpeechRecognizerHelper(context)
-                                                        try {
-                                                            recognizer.loadModel(SpeechModelManager.modelPath(context, selectedLanguage))
-                                                            recognizer.recognize(captionAudio)
-                                                        } finally { recognizer.close() }
-                                                    }
-                                                } finally { captionAudio.delete() }
-                                            } else null
-
                                             val exportSegments = if (clipSegments.isEmpty()) listOf(ClipSegment(start, end)) else clipSegments
+                                            val timedWordsBySegment = if (autoWordCaptions && modelReady) {
+                                                withContext(Dispatchers.IO) {
+                                                    val recognizer = SpeechRecognizerHelper(context)
+                                                    try {
+                                                        recognizer.loadModel(SpeechModelManager.modelPath(context, selectedLanguage))
+                                                        exportSegments.mapIndexed { index, segment ->
+                                                            val captionAudio = File(context.cacheDir, "clipmaster_caption_audio_$index.pcm")
+                                                            try {
+                                                                AudioExtractor.extractClipAudio(
+                                                                    context, videoUri!!,
+                                                                    segment.startSeconds * 1000L,
+                                                                    segment.endSeconds * 1000L,
+                                                                    captionAudio
+                                                                )
+                                                                recognizer.recognize(captionAudio)
+                                                            } finally {
+                                                                captionAudio.delete()
+                                                            }
+                                                        }
+                                                    } finally { recognizer.close() }
+                                                }
+                                            } else exportSegments.map { null }
                                             exportClip(
                                                 context,
                                                 videoUri!!,
@@ -749,7 +757,7 @@ fun ClipMasterScreen(context: Context) {
                                                 brollImageUri,
                                                 (brollStartText.toLongOrNull() ?: 0L) * 1000L,
                                                 (brollEndText.toLongOrNull() ?: 0L) * 1000L,
-                                                timedWordsJson,
+                                                timedWordsBySegment,
                                                 captionStyle,
                                                 musicUri,
                                                 originalAudioVolume,
@@ -1553,7 +1561,7 @@ private fun exportClip(
     brollImageUri: Uri?,
     brollStartMs: Long,
     brollEndMs: Long,
-    timedWordsJson: String?,
+    timedWordsBySegment: List<String?>,
     captionStyle: String,
     musicUri: Uri?,
     originalAudioVolume: Float,
@@ -1595,39 +1603,6 @@ private fun exportClip(
         "B&W" -> videoEffects.add(RgbFilter.createGrayscaleFilter())
         "Negative" -> videoEffects.add(RgbFilter.createInvertedFilter())
     }
-    if (!isMultiClip && visualImageUri != null && visualEndMs > visualStartMs) {
-        try {
-            val decoded = context.contentResolver.openInputStream(visualImageUri)?.use { BitmapFactory.decodeStream(it) }
-            if (decoded != null) {
-                val maxSide = 720
-                val ratio = minOf(1f, maxSide.toFloat() / maxOf(decoded.width, decoded.height))
-                val image = Bitmap.createScaledBitmap(decoded, (decoded.width * ratio).toInt().coerceAtLeast(1), (decoded.height * ratio).toInt().coerceAtLeast(1), true)
-                if (image !== decoded) decoded.recycle()
-                val overlayStartUs = (visualStartMs.coerceAtLeast(0L) * 1000L / speed).toLong()
-                val overlayEndUs = (visualEndMs.coerceAtLeast(0L) * 1000L / speed).toLong()
-                if (overlayEndUs > overlayStartUs) videoEffects.add(OverlayEffect(listOf(TimedImageOverlay(image, overlayStartUs, overlayEndUs))))
-            }
-        } catch (_: Exception) { }
-    }
-    if (!isMultiClip && brollImageUri != null && brollEndMs > brollStartMs) {
-        try {
-            val decoded = context.contentResolver.openInputStream(brollImageUri)?.use { BitmapFactory.decodeStream(it) }
-            if (decoded != null) {
-                val maxSide = 720
-                val ratio = minOf(1f, maxSide.toFloat() / maxOf(decoded.width, decoded.height))
-                val image = Bitmap.createScaledBitmap(decoded, (decoded.width * ratio).toInt().coerceAtLeast(1), (decoded.height * ratio).toInt().coerceAtLeast(1), true)
-                if (image !== decoded) decoded.recycle()
-                val overlayStartUs = (brollStartMs.coerceAtLeast(0L) * 1000L / speed).toLong()
-                val overlayEndUs = (brollEndMs.coerceAtLeast(0L) * 1000L / speed).toLong()
-                if (overlayEndUs > overlayStartUs) videoEffects.add(OverlayEffect(listOf(TimedImageOverlay(image, overlayStartUs, overlayEndUs))))
-            }
-        } catch (_: Exception) { }
-    }
-    if (!isMultiClip && !timedWordsJson.isNullOrBlank()) {
-        try {
-            videoEffects.add(OverlayEffect(listOf(TimedRomanHindiWordOverlay(timedWordsJson, speed, captionStyle))))
-        } catch (_: Exception) { }
-    }
     if (captionText.isNotBlank()) {
         val styledCaption = SpannableString(captionText.trim())
         styledCaption.setSpan(ForegroundColorSpan(Color.WHITE), 0, styledCaption.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -1645,15 +1620,55 @@ private fun exportClip(
         override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
     }
 
-    val outputDurationMs = ((endMs - startMs).coerceAtLeast(0L) / speed).toLong()
-    val originalAudioProcessors = listOf(
-        ToInt16PcmAudioProcessor(),
-        GainProcessor(fadeGainProvider(originalAudioVolume, fadeInSeconds, fadeOutSeconds, outputDurationMs))
-    )
-    val editedItems = mediaItems.map { item ->
+    val outputDurationMs = (safeSegments.sumOf { (it.endSeconds - it.startSeconds).coerceAtLeast(0L) } * 1000.0 / speed).toLong()
+    val editedItems = mediaItems.mapIndexed { index, item ->
+        val segment = safeSegments[index]
+        val segmentStartMs = segment.startSeconds * 1000L
+        val segmentEndMs = segment.endSeconds * 1000L
+        val segmentEffects = videoEffects.toMutableList()
+
+        fun addTimedImage(imageUri: Uri?, overlayStartMs: Long, overlayEndMs: Long) {
+            if (imageUri == null || overlayEndMs <= overlayStartMs) return
+            val visibleStartMs = maxOf(segmentStartMs, overlayStartMs)
+            val visibleEndMs = minOf(segmentEndMs, overlayEndMs)
+            if (visibleEndMs <= visibleStartMs) return
+            try {
+                val decoded = context.contentResolver.openInputStream(imageUri)?.use { BitmapFactory.decodeStream(it) }
+                    ?: return
+                val maxSide = 720
+                val ratio = minOf(1f, maxSide.toFloat() / maxOf(decoded.width, decoded.height))
+                val image = Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * ratio).toInt().coerceAtLeast(1),
+                    (decoded.height * ratio).toInt().coerceAtLeast(1),
+                    true
+                )
+                if (image !== decoded) decoded.recycle()
+                val relativeStartUs = ((visibleStartMs - segmentStartMs) * 1000L / speed).toLong()
+                val relativeEndUs = ((visibleEndMs - segmentStartMs) * 1000L / speed).toLong()
+                if (relativeEndUs > relativeStartUs) {
+                    segmentEffects.add(OverlayEffect(listOf(TimedImageOverlay(image, relativeStartUs, relativeEndUs))))
+                } else if (!image.isRecycled) image.recycle()
+            } catch (_: Exception) { }
+        }
+
+        addTimedImage(visualImageUri, visualStartMs, visualEndMs)
+        addTimedImage(brollImageUri, brollStartMs, brollEndMs)
+
+        val wordsJson = timedWordsBySegment.getOrNull(index)
+        if (!wordsJson.isNullOrBlank()) {
+            try {
+                segmentEffects.add(OverlayEffect(listOf(TimedRomanHindiWordOverlay(wordsJson, speed, captionStyle))))
+            } catch (_: Exception) { }
+        }
+
+        val audioProcessors = listOf(
+            ToInt16PcmAudioProcessor(),
+            GainProcessor(fadeGainProvider(originalAudioVolume, fadeInSeconds, fadeOutSeconds, outputDurationMs))
+        )
         EditedMediaItem.Builder(item)
             .setSpeed(speedProvider)
-            .setEffects(Effects(originalAudioProcessors, videoEffects))
+            .setEffects(Effects(audioProcessors, segmentEffects))
             .build()
     }
 
