@@ -525,8 +525,8 @@ fun ClipMasterScreen(context: Context) {
                             ) { Text("Creator Pack Copy करें") }
                         }
                         HorizontalDivider()
-                        Text("PRO TIMELINE", style = MaterialTheme.typography.titleLarge)
-                        Text("Video track • Audio track • Overlay track", style = MaterialTheme.typography.labelMedium)
+                        Text("CLIP TIMELINE • BASIC EDITOR", style = MaterialTheme.typography.titleLarge)
+                        Text("अभी single video clip trim, playhead और timed overlays उपलब्ध हैं। Multi-track split/merge अभी बाकी है।", style = MaterialTheme.typography.bodySmall)
                         Text(
                             "Playhead: ${playheadSeconds.toLong()}s / ${durationMs / 1000L}s",
                             style = MaterialTheme.typography.bodySmall
@@ -696,7 +696,7 @@ fun ClipMasterScreen(context: Context) {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("🤖 AI Visual Storytelling • Auto Images", style = MaterialTheme.typography.titleLarge)
-                        Text("Cloud Semantic AI transcript ka meaning samajhkar scenes aur image prompts chun sakta hai. Endpoint blank ho to local keyword fallback chalega.")
+                        Text("Cloud Semantic AI transcript ka meaning samajhkar scenes aur image prompts chun sakta hai. Endpoint blank ho to local keyword fallback chalega; cloud feature tabhi live hoga jab secured Worker deploy karke endpoint set kiya ho.")
                         OutlinedTextField(
                             value = semanticEndpoint,
                             onValueChange = { value ->
@@ -708,7 +708,7 @@ fun ClipMasterScreen(context: Context) {
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
-                        Text("Sirf secured endpoint use karein. Public/unprotected URL ya API secret yahan na daalein.", style = MaterialTheme.typography.bodySmall)
+                        Text("Sirf HTTPS secured endpoint use karein. Public/unprotected URL ya API secret yahan na daalein. Cloud AI deploy na ho to local fallback hi chalega.", style = MaterialTheme.typography.bodySmall)
                         Button(
                             onClick = {
                                 scope.launch {
@@ -890,7 +890,7 @@ fun ClipMasterScreen(context: Context) {
                             modifier = Modifier.fillMaxWidth(),
                             minLines = 2
                         )
-                        Text("Auto word-by-word synced subtitles अगले चरण में जोड़ेंगे; यह अभी fixed overlay है।", style = MaterialTheme.typography.bodySmall)
+                        Text("Auto word-sync subtitles उपलब्ध हैं; नीचे लिखा Hook पूरी क्लिप पर fixed overlay की तरह दिखेगा।", style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
