@@ -12,6 +12,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.graphics.Color
 import android.text.Spannable
@@ -546,8 +547,14 @@ fun ClipMasterScreen(context: Context) {
                             onClick = {
                                 val start = startText.toLongOrNull() ?: 0L
                                 val end = endText.toLongOrNull() ?: 0L
+                                val thermalTooHigh = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                                    (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                                        ?.currentThermalStatus
+                                        ?.let { it >= PowerManager.THERMAL_STATUS_SEVERE } == true
 
-                                if (
+                                if (thermalTooHigh) {
+                                    message = "फोन का तापमान ज्यादा है। Export रोक दिया गया है। फोन ठंडा होने पर दोबारा कोशिश करें।"
+                                } else if (
                                     end <= start ||
                                     end - start > 90 ||
                                     end * 1000 > durationMs
