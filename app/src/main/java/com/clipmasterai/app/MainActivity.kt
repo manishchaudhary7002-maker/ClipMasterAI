@@ -882,7 +882,8 @@ fun ClipMasterScreen(context: Context) {
                                                 voiceoverVolume,
                                                 fadeInSeconds,
                                                 fadeOutSeconds,
-                                                exportSegments
+                                                exportSegments,
+                                                aestheticSlowMotion
                                             ) { saved ->
                                                 busy = false
                                                 message = if (saved)
@@ -1934,6 +1935,35 @@ private fun exportClip(
 }
 
 
+
+@OptIn(UnstableApi::class)
+private fun constantSpeedProvider(speed: Float): SpeedProvider = object : SpeedProvider {
+    override fun getSpeed(presentationTimeUs: Long): Float = speed
+    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+}
+
+@OptIn(UnstableApi::class)
+private fun aestheticSpeedProvider(baseSpeed: Float): SpeedProvider = object : SpeedProvider {
+    private val cycleUs = 12_000_000L
+    private val slowStartUs = 4_000_000L
+    private val slowEndUs = 6_500_000L
+
+    override fun getSpeed(presentationTimeUs: Long): Float {
+        val position = presentationTimeUs.coerceAtLeast(0L) % cycleUs
+        return if (position in slowStartUs until slowEndUs) baseSpeed * 0.5f else baseSpeed
+    }
+
+    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long {
+        val safeTime = timeUs.coerceAtLeast(0L)
+        val position = safeTime % cycleUs
+        val delta = when {
+            position < slowStartUs -> slowStartUs - position
+            position < slowEndUs -> slowEndUs - position
+            else -> cycleUs - position + slowStartUs
+        }
+        return safeTime + delta
+    }
+}
 
 private fun fadeGainProvider(gain: Float, fadeInSeconds: Float, fadeOutSeconds: Float, durationMs: Long): GainProcessor.GainProvider =
     object : GainProcessor.GainProvider {
