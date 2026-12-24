@@ -539,7 +539,24 @@ fun ClipMasterScreen(context: Context) {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("✨ AI Detect Split Points") }
                         if (aiCutPoints.isNotEmpty()) {
-                            Text("AI cut suggestions: " + aiCutPoints.joinToString("s  •  ", postfix = "s"), style = MaterialTheme.typography.bodySmall)
+                            Text("AI cut suggestions — किसी point को चुनकर clip का end set करें:", style = MaterialTheme.typography.bodySmall)
+                            aiCutPoints.forEach { cutSecond ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Pause cut • ${cutSecond}s", style = MaterialTheme.typography.bodyMedium)
+                                    OutlinedButton(
+                                        enabled = !busy && cutSecond > (startText.toLongOrNull() ?: 0L),
+                                        onClick = {
+                                            endText = cutSecond.toString()
+                                            playheadSeconds = cutSecond.toFloat()
+                                            message = "AI cut point ${cutSecond}s को clip end बनाया गया। Export से पहले range जाँचें।"
+                                        }
+                                    ) { Text("Set as End") }
+                                }
+                            }
                         }
                         Text(
                             "Playhead: ${playheadSeconds.toLong()}s / ${durationMs / 1000L}s",
